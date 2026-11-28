@@ -56,6 +56,8 @@ async function marketplaceFlow(t, useLibsql) {
   delete env.TURSO_DATABASE_URL;
   delete env.TURSO_AUTH_TOKEN;
   delete env.VERCEL;
+  delete env.HOSTED_ADMIN_PASSWORD;
+  delete env.HOSTED_ADMIN_EMAIL;
   let child, closed;
   t.after(async () => {
     if (child) {
@@ -72,6 +74,8 @@ async function marketplaceFlow(t, useLibsql) {
     assert.equal(setup.status, 0, setup.stderr);
     env.TURSO_DATABASE_URL = pathToFileURL(join(directory, 'market.sqlite')).href;
     env.TURSO_AUTH_TOKEN = 'unused-local-test-token';
+    env.HOSTED_ADMIN_EMAIL = env.ADMIN_EMAIL;
+    env.HOSTED_ADMIN_PASSWORD = 'sample-hosted-admin-password';
   }
   child = spawn(process.execPath, [useLibsql ? 'server.ts' : 'server.mjs'], {env, stdio:['ignore', 'ignore', 'inherit']});
   closed = once(child, 'close');
@@ -91,7 +95,8 @@ async function marketplaceFlow(t, useLibsql) {
   await form(seller, '/seller/listing', listing, 403);
   await register(otherSeller, 'seller', 'Second');
   await admin('/login');
-  await form(admin, '/login', {email:'admin@example.test', password:'sample-admin-password'});
+  if (useLibsql) await form(admin, '/login', {email:env.ADMIN_EMAIL, password:env.ADMIN_PASSWORD}, 401);
+  await form(admin, '/login', {email:env.ADMIN_EMAIL, password:env.HOSTED_ADMIN_PASSWORD ?? env.ADMIN_PASSWORD});
   await admin('/admin');
   await form(admin, '/admin/seller', {id:'2'});
   await form(admin, '/admin/seller', {id:'3'});

@@ -20,6 +20,21 @@ function matches(password, stored) {
 async function createUser(name, email, password, role) {
   return (await run('INSERT INTO users(name,email,password,role,approved) VALUES (?,?,?,?,?)', name, email, passwordHash(password), role, Number(role !== 'seller'))).lastInsertRowid;
 }
+if (isRemoteDatabase && (process.env.VERCEL === '1' || process.env.HOSTED_ADMIN_PASSWORD)) {
+  const password = process.env.HOSTED_ADMIN_PASSWORD;
+  if (!password || password.length < 16 || password.length > 128) {
+    throw new Error('Set HOSTED_ADMIN_PASSWORD to a unique password between 16 and 128 characters.');
+  }
+  const email = (process.env.HOSTED_ADMIN_EMAIL || 'admin@haatnoksha.local').trim().toLowerCase();
+  const admin = await get("SELECT id,password FROM users WHERE email=? AND role='admin'", email);
+  if (!admin) throw new Error('The configured hosted admin account was not found.');
+  if (!matches(password, admin.password)) {
+    await transaction(async () => {
+      const updated = await run("UPDATE users SET password=? WHERE id=? AND password=? AND role='admin'", passwordHash(password), admin.id, admin.password);
+      if (updated.changes) await run('DELETE FROM sessions WHERE user=?', admin.id);
+    });
+  }
+}
 if (!isRemoteDatabase && process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
   const email = process.env.ADMIN_EMAIL.trim().toLowerCase();
   const existing = await get('SELECT role FROM users WHERE email=?', email);
