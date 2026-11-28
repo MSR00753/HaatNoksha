@@ -17,20 +17,29 @@ a { color: #6421ad; text-underline-offset: .22em; }
 a:hover { color: #942047; }
 :focus-visible { outline: 3px solid #7163ee; outline-offset: 3px; }
 .wrap { width: min(1200px, calc(100% - 48px)); margin-inline: auto; }
-.topbar { position: sticky; top: 0; z-index: 20; background: white; border-bottom: 1px solid var(--line); }
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  background: linear-gradient(90deg, white 25%, #fcf7ff 74%, #fff5ed);
+  border-bottom: 1px solid #e9d9f0;
+  box-shadow: 0 5px 21px #35103c12;
+}
+.topbar::before { content: ""; display: block; height: 3px; background: linear-gradient(90deg, #8a47df, #ef486d 53%, #ff9b36); }
 .skip-link { position: fixed; top: .5rem; left: .5rem; z-index: 30; background: white; padding: .65rem; transform: translateY(-150%); }
 .skip-link:focus { transform: none; }
 .nav, .nav nav, .section-head, .card-bottom, footer .wrap {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
 }
 .nav { min-height: 76px; }
-.nav nav { flex-wrap: wrap; justify-content: flex-end; font-size: .95rem; font-weight: 650; }
+.nav nav { flex-wrap: wrap; justify-content: flex-end; gap: .5rem; font-size: .95rem; font-weight: 700; }
 .nav a { color: var(--ink); text-decoration: none; }
+.nav nav > a, .nav nav button { display: inline-flex; align-items: center; min-height: 40px; border-radius: 999px; padding: .35rem .7rem; }
+.nav nav > a:hover, .nav nav button:hover { background: #f0e2fa; color: var(--ink); }
+.nav nav .shop-link { background: #f1e5fc; color: #632595; }
 .logo { display: block; width: 184px; height: auto; }
-.cart-link { padding: .55rem .8rem; background: #f4e9ff; border-radius: 999px; white-space: nowrap; }
-.cart-link span { margin-left: .2rem; }
-nav button { background: transparent; color: var(--ink); padding-inline: .25rem; }
-nav button:hover { background: #f4e9ff; }
+.nav nav .cart-link { gap: .4rem; background: linear-gradient(115deg, #5c218e, #8434b4); color: white; white-space: nowrap; box-shadow: 0 3px 8px #6c27bf40; }
+.nav nav .cart-link:hover { background: #532089; color: white; }
+.cart-link span { display: grid; place-items: center; min-width: 1.35rem; min-height: 1.35rem; padding-inline: .2rem; border-radius: 999px; background: #f0dbff; color: #4d126e; font-size: .8rem; }
+.nav nav button { background: transparent; color: var(--ink); }
 .hero {
   display: grid; grid-template-columns: 1fr 1.15fr; margin-block: 2rem 0;
   border-radius: 26px; overflow: hidden; background: #efe2ff;
@@ -116,9 +125,12 @@ main > h1, main > .panel, main > .detail { margin-top: 2rem; }
 summary { cursor: pointer; font-weight: 700; }
 details[open] summary { margin-bottom: 1rem; }
 .status { background: #dcf7ed; color: #125a45; padding: .35rem .7rem; border-radius: 999px; font-weight: 700; }
-.site-footer { position: sticky; bottom: 0; z-index: 10; padding: .6rem 0 max(.6rem, env(safe-area-inset-bottom)); margin-top: 2rem; border-top: 1px solid var(--line); background: white; font-size: .875rem; }
-.site-footer span { color: var(--muted); }
-.site-footer a { font-weight: 700; white-space: nowrap; }
+.site-footer { position: sticky; bottom: 0; z-index: 10; padding: .4rem 0 max(.4rem, env(safe-area-inset-bottom)); margin-top: 2rem; border-top: 1px solid #6f3987; background: linear-gradient(105deg, #30103e, #53256a); color: white; font-size: .875rem; box-shadow: 0 -4px 15px #35103c16; }
+.footer-brand { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: .65rem; margin: 0; color: white; line-height: 1.2; }
+.footer-brand span { color: #ecd9f2; }
+.site-footer a { padding: .36rem .7rem; border: 1px solid #ab83bc; border-radius: 999px; color: white; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.site-footer a:hover { background: #ffffff24; }
+.site-footer a:focus-visible { outline-color: #f2c8ff; }
 @media (max-width: 760px) {
   .wrap { width: calc(100% - 28px); }
   .hero, .detail { grid-template-columns: 1fr; }
@@ -132,6 +144,7 @@ details[open] summary { margin-bottom: 1rem; }
   html { scroll-padding-top: 126px; }
   .nav { display: grid; justify-items: center; justify-content: stretch; padding-block: .25rem; }
   .nav nav { justify-content: center; width: 100%; }
+  .nav nav > a, .nav nav button { min-height: 36px; padding-inline: .5rem; }
   .filters > label:first-child { grid-column: 1 / -1; }
   .grid { grid-template-columns: 1fr; }
 }
