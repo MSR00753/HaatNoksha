@@ -84,13 +84,13 @@ function requireRole(user, ...roles) {
 function page(title, body, user, session) {
   const count = Object.values(JSON.parse(session.cart)).reduce((sum, quantity) => sum + quantity, 0);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css"></head><body>
-    <header class="topbar"><div class="wrap nav"><a href="/" aria-label="HaatNoksha home"><img class="logo" src="/logo.png" alt="HaatNoksha" width="184" height="60"></a><nav aria-label="Main navigation"><a href="/#shop">Shop</a>
+    <a class="skip-link" href="#main">Skip to content</a><header class="topbar"><div class="wrap nav"><a href="/" aria-label="HaatNoksha home"><img class="logo" src="/logo.png" alt="HaatNoksha" width="184" height="60"></a><nav aria-label="Main navigation"><a href="/#shop">Shop</a>
     ${user?.role === 'buyer' ? '<a href="/orders">My orders</a>' : ''}
     ${user?.role === 'seller' ? '<a href="/seller">Seller studio</a>' : ''}
     ${user?.role === 'admin' ? '<a href="/admin">Moderation</a>' : ''}
     <a class="cart-link" href="/cart">Cart <span>${count}</span></a>
     ${user ? post(session, '/logout', button('Sign out')) : '<a href="/login">Sign in</a>'}</nav></div></header>
-    <main class="wrap">${body}</main><footer><div class="wrap">HaatNoksha <span>Handmade in Bangladesh</span></div></footer></body></html>`;
+    <main id="main" class="wrap" tabindex="-1">${body}</main><footer class="site-footer"><div class="wrap"><span>Handmade in Bangladesh</span><a href="/#shop">Browse products</a></div></footer></body></html>`;
 }
 const colors = {Textiles:'textiles', 'Home & living':'home-life', Jewelry:'jewelry'};
 function productArt(product) {
