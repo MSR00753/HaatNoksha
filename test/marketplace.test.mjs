@@ -88,6 +88,16 @@ test('moderated listing, seller isolation, concurrent checkout and buyer trackin
   const results = await buyer('/?q=jamdani&category=Textiles');
   assert.match(results.html, /Handwoven Jamdani Scarf/);
   assert.doesNotMatch((await buyer('/?category=Jewelry')).html, /Handwoven Jamdani Scarf/);
+  const secondListing = {...listing, name:'Cotton Patchwork Quilt', price:'2000'};
+  await form(otherSeller, '/seller/listing', secondListing);
+  await form(admin, '/admin/listing', {id:'2'});
+  const shopResults = await buyer('/?seller=2&category=Textiles');
+  assert.match(shopResults.html, /Handwoven Jamdani Scarf/);
+  assert.doesNotMatch(shopResults.html, /Cotton Patchwork Quilt/);
+  const sorted = (await buyer('/?sort=price-desc')).html;
+  assert.ok(sorted.indexOf('Cotton Patchwork Quilt') < sorted.indexOf('Handwoven Jamdani Scarf'));
+  const bySeller = (await buyer('/?sort=seller')).html;
+  assert.ok(bySeller.indexOf('Handwoven Jamdani Scarf') < bySeller.indexOf('Cotton Patchwork Quilt'));
   for (const [client, name] of [[buyer, 'BuyerOne'], [otherBuyer, 'BuyerTwo']]) {
     await register(client, 'buyer', name);
     await form(client, '/cart/add', {id:'1'});
@@ -101,6 +111,7 @@ test('moderated listing, seller isolation, concurrent checkout and buyer trackin
   assert.match((await winner('/orders')).html, /Order #1/);
   assert.doesNotMatch((await loser('/orders')).html, /Order #1/);
   assert.match((await buyer('/product?id=1')).html, /0 in stock/);
+  assert.doesNotMatch((await buyer('/?stock=1')).html, /Handwoven Jamdani Scarf/);
   await form(otherSeller, '/seller/order', {id:'1', status:'Confirmed'}, 404);
   await form(seller, '/seller/order', {id:'1', status:'Delivered'}, 409);
   for (const status of ['Confirmed', 'Shipped', 'Delivered']) await form(seller, '/seller/order', {id:'1', status});

@@ -103,12 +103,28 @@ function card(product, session) {
 function storefront(url, session) {
   const query = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
   const category = url.searchParams.get('category') ?? '';
+  const seller = url.searchParams.get('seller') ?? '';
+  const stockOnly = url.searchParams.get('stock') === '1';
+  const sort = url.searchParams.get('sort') ?? '';
+  const sortOptions = [
+    ['newest', 'Newest', 'p.id DESC'],
+    ['seller', 'Shop name (A–Z)', 'u.name COLLATE NOCASE, p.name COLLATE NOCASE, p.id'],
+    ['price-asc', 'Price: low to high', 'p.price, p.id DESC'],
+    ['price-desc', 'Price: high to low', 'p.price DESC, p.id DESC'],
+    ['name', 'Product name (A–Z)', 'p.name COLLATE NOCASE, p.id'],
+  ];
+  const orderBy = sortOptions.find(([key]) => key === sort)?.[2] ?? sortOptions[0][2];
+  const sellers = all('SELECT DISTINCT u.id, u.name FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=1 AND u.approved=1 ORDER BY u.name COLLATE NOCASE, u.id');
   const search = '%' + query + '%';
-  const products = all(publicProduct + ' AND (? = \'\' OR p.category=?) AND (p.name LIKE ? OR p.description LIKE ? OR u.name LIKE ?) ORDER BY p.id DESC', category, category, search, search, search);
+  const products = all(publicProduct + ` AND (? = '' OR p.category=?) AND (? = '' OR p.seller=?) AND (? = 0 OR p.stock > 0) AND (p.name LIKE ? OR p.description LIKE ? OR u.name LIKE ?) ORDER BY ${orderBy}`, category, category, seller, seller, Number(stockOnly), search, search, search);
   return `<section class="hero"><div class="hero-copy"><p class="eyebrow">THE HANDMADE MARKETPLACE</p><h1>Made by hand.<br><em>Made to keep.</em></h1><p>Discover textiles, homeware and jewelry from independent makers in Bangladesh.</p><a class="button" href="#shop">Explore the shop</a></div><div class="hero-art" role="img" aria-label="Colorful handmade textiles, woven jute and ceramics"></div></section>
     <section id="shop" class="shop"><div class="section-head"><h2>Shop handmade</h2><a href="/register?role=seller">Open a seller account</a></div>
-    <form class="filters" action="/">${field('Search products', 'q', 'type="search" maxlength="100" placeholder="Try Jamdani or jute"', query)}
-    <label>Category<select name="category"><option value="">All categories</option>${categories.map((name) => `<option ${name === category ? 'selected' : ''}>${name}</option>`).join('')}</select></label>${button('Search')}</form>
+    <form class="filters" action="/#shop">${field('Search products', 'q', 'type="search" maxlength="100" placeholder="Try Jamdani or jute"', query)}
+    <label>Category<select name="category"><option value="">All categories</option>${categories.map((name) => `<option ${name === category ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
+    <label>Shop<select name="seller"><option value="">All shops</option>${sellers.map((shop) => `<option value="${shop.id}" ${seller === String(shop.id) ? 'selected' : ''}>${escape(shop.name)}</option>`).join('')}</select></label>
+    <label>Sort by<select name="sort">${sortOptions.map(([key, label]) => `<option value="${key}" ${sort === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    <div class="filter-actions"><label class="check"><input type="checkbox" name="stock" value="1" ${stockOnly ? 'checked' : ''}> In stock only</label>${button('Apply filters')}</div></form>
+    <div class="results"><span>${products.length} ${products.length === 1 ? 'product' : 'products'}</span>${query || category || seller || stockOnly || (sort && sort !== 'newest') ? '<a href="/#shop">Clear filters</a>' : ''}</div>
     <div class="grid">${products.map((product) => card(product, session)).join('') || '<p>No products found. <a href="/#shop">Clear search</a></p>'}</div></section>`;
 }
 function productDetail(id, session) {

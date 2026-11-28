@@ -122,3 +122,9 @@ footer span { color: var(--muted); font-size: .9rem; font-weight: 400; }
 .demo-art.textiles { background-position: 0 center; }
 .demo-art.home-life { background-position: 50% center; }
 .demo-art.jewelry { background-position: 100% center; }
+.filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+.filter-actions, .results { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.filter-actions { min-height: 42px; }
+.check { display: inline-flex; align-items: center; gap: .4rem; }
+.check input { width: 1rem; min-height: 1rem; accent-color: var(--accent); }
+.results { justify-content: space-between; color: var(--muted); margin-bottom: 1rem; }
