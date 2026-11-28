@@ -64,12 +64,15 @@ select { appearance: none; padding-right: 2rem; background: white right .9rem ce
 textarea { min-height: 100px; resize: vertical; }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .card, .panel { background: white; border: 1px solid var(--line); border-radius: 18px; }
-.card { overflow: hidden; }
-.card-body { padding: 1rem; }
+.card { display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 3px 12px #35103c0a; }
+.card-body { display: flex; flex: 1; flex-direction: column; padding: 1rem; }
 .card h3 a { color: var(--ink); text-decoration: none; }
 .card h3 a:hover { text-decoration: underline; }
-.card-bottom { flex-wrap: wrap; }
+.card-bottom { flex-wrap: wrap; margin-top: auto; }
 .meta { color: var(--muted); font-size: .9rem; }
+.product-meta { display: flex; flex-wrap: wrap; gap: .35rem .65rem; align-items: center; margin-bottom: .65rem; overflow-wrap: anywhere; }
+.product-meta span, .sold-out { border-radius: 999px; padding: .15rem .55rem; background: #f4e9ff; color: #62298b; font-size: .875rem; }
+.sold-out { background: #f8edf2; color: #833051; }
 .product-art {
   display: grid; place-items: center; min-height: 180px; aspect-ratio: 1.45;
   background: var(--art-bg, #f4e9ff); overflow: hidden;
@@ -126,9 +129,9 @@ details[open] summary { margin-bottom: 1rem; }
 .demo-art.textiles { background-position: 0 center; }
 .demo-art.home-life { background-position: 50% center; }
 .demo-art.jewelry { background-position: 100% center; }
-.filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+.filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); padding: 1rem; background: white; border: 1px solid var(--line); border-radius: 18px; }
 .filter-actions, .results { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
-.filter-actions { min-height: 42px; }
+.filter-actions { min-height: 42px; grid-column: 1 / -1; justify-content: space-between; }
 .check { display: inline-flex; align-items: center; gap: .4rem; }
 .check input { width: 1rem; min-height: 1rem; accent-color: var(--accent); }
 .results { justify-content: space-between; color: var(--muted); margin-bottom: 1rem; }

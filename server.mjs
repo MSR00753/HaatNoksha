@@ -83,7 +83,7 @@ function requireRole(user, ...roles) {
 }
 function page(title, body, user, session) {
   const count = Object.values(JSON.parse(session.cart)).reduce((sum, quantity) => sum + quantity, 0);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css"></head><body>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=2"></head><body>
     <a class="skip-link" href="#main">Skip to content</a><header class="topbar"><div class="wrap nav"><a href="/" aria-label="HaatNoksha home"><img class="logo" src="/logo.png" alt="HaatNoksha" width="184" height="60"></a><nav aria-label="Main navigation"><a href="/#shop">Shop</a>
     ${user?.role === 'buyer' ? '<a href="/orders">My orders</a>' : ''}
     ${user?.role === 'seller' ? '<a href="/seller">Seller studio</a>' : ''}
@@ -97,8 +97,14 @@ function productArt(product) {
   if (product.photo) return `<img src="${escape(product.photo)}" referrerpolicy="no-referrer" loading="lazy" alt="${escape(product.name)}">`;
   return '<span aria-hidden="true"></span>';
 }
+function productMeta(product) {
+  return `<p class="meta product-meta"><span>${escape(product.category)}</span><a href="/?seller=${product.seller}#shop">${escape(product.maker)}</a></p>`;
+}
+function productArtClasses(product) {
+  return `product-art ${colors[product.category]} ${product.demo && !product.photo ? 'demo-art' : ''}`;
+}
 function card(product, session) {
-  return `<article class="card"><a class="product-art ${colors[product.category]} ${product.demo ? 'demo-art' : ''}" href="/product?id=${product.id}" aria-label="View ${escape(product.name)}">${productArt(product)}</a><div class="card-body"><p class="meta">${escape(product.category)} · ${escape(product.maker)}</p><h3><a href="/product?id=${product.id}">${escape(product.name)}</a></h3><div class="card-bottom"><strong>${money(product.price)}</strong>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : '<span class="meta">Sold out</span>'}</div></div></article>`;
+  return `<article class="card"><a class="${productArtClasses(product)}" href="/product?id=${product.id}" aria-label="View ${escape(product.name)}">${productArt(product)}</a><div class="card-body">${productMeta(product)}<h3><a href="/product?id=${product.id}">${escape(product.name)}</a></h3><div class="card-bottom"><strong>${money(product.price)}</strong>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : '<span class="sold-out">Sold out</span>'}</div></div></article>`;
 }
 function storefront(url, session) {
   const query = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
@@ -130,7 +136,7 @@ function storefront(url, session) {
 function productDetail(id, session) {
   const product = get(publicProduct + ' AND p.id=?', id);
   if (!product) fail('Product not found.', 404);
-  return `<section class="detail"><div class="product-art ${colors[product.category]} ${product.demo ? 'demo-art' : ''}">${productArt(product)}</div><div class="panel"><p class="meta">${escape(product.category)} · ${escape(product.maker)}</p><h1>${escape(product.name)}</h1><p>${escape(product.description)}</p><strong>${money(product.price)}</strong><p>${product.stock} in stock</p>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : ''}</div></section>`;
+  return `<section class="detail"><div class="${productArtClasses(product)}">${productArt(product)}</div><div class="panel">${productMeta(product)}<h1>${escape(product.name)}</h1><p>${escape(product.description)}</p><strong>${money(product.price)}</strong><p>${product.stock} in stock</p>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : ''}</div></section>`;
 }
 function cartItems(cart) {
   return Object.entries(cart).map(([id, quantity]) => ({id, quantity, product: get(publicProduct + ' AND p.id=?', Number(id))}));
