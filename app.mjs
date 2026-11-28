@@ -80,7 +80,7 @@ function requireRole(user, ...roles) {
 }
 function page(title, body, user, session) {
   const count = Object.values(JSON.parse(session.cart)).reduce((sum, quantity) => sum + quantity, 0);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=4"></head><body>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=5"></head><body>
     <a class="skip-link" href="#main">Skip to content</a><header class="topbar"><div class="wrap nav"><a href="/" aria-label="HaatNoksha home"><img class="logo" src="/logo.png" alt="HaatNoksha" width="184" height="60"></a><nav aria-label="Main navigation"><a class="shop-link" href="/#shop">Shop</a>
     ${user?.role === 'buyer' ? '<a href="/orders">My orders</a>' : ''}
     ${user?.role === 'seller' ? '<a href="/seller">Seller studio</a>' : ''}
@@ -120,7 +120,7 @@ async function storefront(url, session) {
   const sellers = await all('SELECT DISTINCT u.id, u.name FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=1 AND u.approved=1 ORDER BY u.name COLLATE NOCASE, u.id');
   const search = '%' + query + '%';
   const products = await all(publicProduct + ` AND (? = '' OR p.category=?) AND (? = '' OR p.seller=?) AND (? = 0 OR p.stock > 0) AND (p.name LIKE ? OR p.description LIKE ? OR u.name LIKE ?) ORDER BY ${orderBy}`, category, category, seller, seller, Number(stockOnly), search, search, search);
-  return `<section class="hero"><div class="hero-copy"><p class="eyebrow">THE HANDMADE MARKETPLACE</p><h1>Made by hand.<br><em>Made to keep.</em></h1><p>Discover textiles, homeware and jewelry from independent makers in Bangladesh.</p><a class="button" href="#shop">Explore the shop</a></div><div class="hero-art" role="img" aria-label="Colorful handmade textiles, woven jute and ceramics"></div></section>
+  return `<section class="hero"><div class="hero-copy"><p class="eyebrow">THE HANDMADE MARKETPLACE</p><h1><span>Made by hand.</span> <em>Made to keep.</em></h1><p>Discover textiles, homeware and jewelry from independent makers in Bangladesh.</p><a class="button" href="#shop">Explore the shop</a></div><div class="hero-art" role="img" aria-label="Colorful handmade textiles, woven jute and ceramics"></div></section>
     <section id="shop" class="shop"><div class="section-head"><h2>Shop handmade</h2><a href="/register?role=seller">Open a seller account</a></div>
     <form class="filters" action="/#shop">${field('Search products', 'q', 'type="search" maxlength="100" placeholder="Try Jamdani or jute"', query)}
     <label>Category<select name="category"><option value="">All categories</option>${categories.map((name) => `<option ${name === category ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
