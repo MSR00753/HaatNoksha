@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -46,21 +47,34 @@ async function register(client, role, name) {
   await client(role === 'seller' ? '/seller' : '/');
 }
 
-test('moderated listing, seller isolation, concurrent checkout and buyer tracking', async (t) => {
+async function marketplaceFlow(t, useLibsql) {
   const directory = await mkdtemp(join(tmpdir(), 'haatnoksha-'));
   const port = await freePort();
   const base = 'http://127.0.0.1:' + port;
-  const child = spawn(process.execPath, ['server.mjs'], {
-    env:{...process.env, DATA_DIR:directory, PORT:String(port), DEMO_CATALOG:'0', COOKIE_SECURE:'0',
-      ADMIN_EMAIL:'admin@example.test', ADMIN_PASSWORD:'sample-admin-password'},
-    stdio:['ignore', 'ignore', 'inherit'],
-  });
-  const closed = once(child, 'close');
+  const env = {...process.env, DATA_DIR:directory, PORT:String(port), DEMO_CATALOG:'0', COOKIE_SECURE:'0',
+    ADMIN_EMAIL:'admin@example.test', ADMIN_PASSWORD:'sample-admin-password'};
+  delete env.TURSO_DATABASE_URL;
+  delete env.TURSO_AUTH_TOKEN;
+  delete env.VERCEL;
+  let child, closed;
   t.after(async () => {
-    child.kill();
-    await closed;
-    await rm(directory, {recursive:true, force:true});
+    if (child) {
+      child.kill();
+      await closed;
+    }
+    for (const name of ['market.sqlite', 'market.sqlite-shm', 'market.sqlite-wal']) {
+      await rm(join(directory, name), {force:true});
+    }
+    await rmdir(directory);
   });
+  if (useLibsql) {
+    const setup = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./app.mjs')"], {env, encoding:'utf8'});
+    assert.equal(setup.status, 0, setup.stderr);
+    env.TURSO_DATABASE_URL = pathToFileURL(join(directory, 'market.sqlite')).href;
+    env.TURSO_AUTH_TOKEN = 'unused-local-test-token';
+  }
+  child = spawn(process.execPath, [useLibsql ? 'server.ts' : 'server.mjs'], {env, stdio:['ignore', 'ignore', 'inherit']});
+  closed = once(child, 'close');
   let running = false;
   for (let i = 0; i < 100 && !running; i++) {
     running = await fetch(base + '/health').then((res) => res.ok, () => false);
@@ -116,4 +130,7 @@ test('moderated listing, seller isolation, concurrent checkout and buyer trackin
   await form(seller, '/seller/order', {id:'1', status:'Delivered'}, 409);
   for (const status of ['Confirmed', 'Shipped', 'Delivered']) await form(seller, '/seller/order', {id:'1', status});
   assert.match((await winner('/orders')).html, /class="status">Delivered/);
-});
+}
+
+test('moderation, seller isolation and concurrent checkout (local SQLite)', (t) => marketplaceFlow(t, false));
+test('moderation, seller isolation and concurrent checkout (Turso client against SQLite)', (t) => marketplaceFlow(t, true));

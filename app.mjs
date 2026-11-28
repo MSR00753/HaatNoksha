@@ -1,0 +1,377 @@
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { all, get, initializeLocal, isRemoteDatabase, run, transaction } from './database.mjs';
+
+initializeLocal(`
+  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL, approved INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user INTEGER REFERENCES users, csrf TEXT NOT NULL, cart TEXT NOT NULL DEFAULT '{}', expiry INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY, seller INTEGER NOT NULL REFERENCES users, name TEXT NOT NULL, category TEXT NOT NULL, description TEXT NOT NULL, price INTEGER NOT NULL, stock INTEGER NOT NULL CHECK(stock >= 0), approved INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, buyer INTEGER NOT NULL REFERENCES users, seller INTEGER NOT NULL REFERENCES users, address TEXT NOT NULL, phone TEXT NOT NULL, total INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'Placed', created TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE TABLE IF NOT EXISTS items(order_id INTEGER NOT NULL REFERENCES orders, product INTEGER NOT NULL REFERENCES products, name TEXT NOT NULL, quantity INTEGER NOT NULL, price INTEGER NOT NULL);
+`);
+const secret = () => randomBytes(32).toString('hex');
+const digest = (token) => createHash('sha256').update(token).digest('hex');
+function passwordHash(password, salt = secret()) {
+  return salt + ':' + scryptSync(password, salt, 64).toString('hex');
+}
+function matches(password, stored) {
+  return timingSafeEqual(Buffer.from(stored), Buffer.from(passwordHash(password, stored.split(':')[0])));
+}
+async function createUser(name, email, password, role) {
+  return (await run('INSERT INTO users(name,email,password,role,approved) VALUES (?,?,?,?,?)', name, email, passwordHash(password), role, Number(role !== 'seller'))).lastInsertRowid;
+}
+if (!isRemoteDatabase && process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
+  const email = process.env.ADMIN_EMAIL.trim().toLowerCase();
+  const existing = await get('SELECT role FROM users WHERE email=?', email);
+  if (!existing) await createUser('HaatNoksha Admin', email, process.env.ADMIN_PASSWORD, 'admin');
+  else if (existing.role !== 'admin') throw new Error('Admin email is already registered');
+}
+
+const categories = ['Textiles', 'Home & living', 'Jewelry'];
+if (!isRemoteDatabase && process.env.DEMO_CATALOG === '1') {
+  await transaction(async () => {
+    const email = 'catalog@example.invalid';
+    if (!await get('SELECT id FROM users WHERE email=?', email)) {
+      const seller = await createUser('The Artisan Studio', email, secret(), 'seller');
+      await run('UPDATE users SET approved=1 WHERE id=?', seller);
+      for (const [name, category, description, price, stock] of [
+        ['Jamdani Everyday Scarf', 'Textiles', 'An airy handwoven scarf with delicate geometric motifs.', 1450, 8],
+        ['Woven Jute Basket', 'Home & living', 'A natural jute basket for storing everyday essentials.', 980, 6],
+        ['Terracotta Drop Earrings', 'Jewelry', 'Lightweight handmade drops in warm clay tones.', 650, 1],
+      ]) await run('INSERT INTO products(seller,name,category,description,price,stock,approved) VALUES(?,?,?,?,?,?,1)', seller, name, category, description, price, stock);
+    }
+  });
+}
+
+const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
+const money = (value) => 'BDT ' + Number(value).toLocaleString('en-BD');
+const stages = ['Placed', 'Confirmed', 'Shipped', 'Delivered'];
+const publicProduct = "SELECT p.*, u.name AS maker, u.email='catalog@example.invalid' AS demo FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=1 AND u.approved=1";
+const csrf = (session) => `<input type="hidden" name="csrf" value="${session.csrf}">`;
+const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escape(value)}">`;
+const button = (label) => `<button>${label}</button>`;
+const post = (session, action, contents) => `<form method="post" action="${action}">${csrf(session)}${contents}</form>`;
+const field = (label, name, options = '', value = '') => `<label>${label}<input name="${name}" value="${escape(value)}" ${options}></label>`;
+const assets = new Map([
+  ['/logo.png', 'image/png'], ['/hero.png', 'image/png'], ['/products.png', 'image/png'], ['/style.css', 'text/css; charset=utf-8'],
+]);
+class UserError extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+const fail = (message, status) => { throw new UserError(message, status); };
+function requireRole(user, ...roles) {
+  if (!user) fail('Sign in to continue.', 401);
+  if (!roles.includes(user.role)) fail('This account cannot perform that action.', 403);
+}
+function page(title, body, user, session) {
+  const count = Object.values(JSON.parse(session.cart)).reduce((sum, quantity) => sum + quantity, 0);
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=4"></head><body>
+    <a class="skip-link" href="#main">Skip to content</a><header class="topbar"><div class="wrap nav"><a href="/" aria-label="HaatNoksha home"><img class="logo" src="/logo.png" alt="HaatNoksha" width="184" height="60"></a><nav aria-label="Main navigation"><a class="shop-link" href="/#shop">Shop</a>
+    ${user?.role === 'buyer' ? '<a href="/orders">My orders</a>' : ''}
+    ${user?.role === 'seller' ? '<a href="/seller">Seller studio</a>' : ''}
+    ${user?.role === 'admin' ? '<a href="/admin">Moderation</a>' : ''}
+    <a class="cart-link" href="/cart">Cart <span>${count}</span></a>
+    ${user ? post(session, '/logout', button('Sign out')) : '<a href="/login">Sign in</a>'}</nav></div></header>
+    <main id="main" class="wrap" tabindex="-1">${body}</main><footer class="site-footer"><div class="wrap"><p class="footer-brand"><strong>HaatNoksha</strong><span>Handmade in Bangladesh</span></p><a href="/#shop">Browse products</a></div></footer></body></html>`;
+}
+const colors = {Textiles:'textiles', 'Home & living':'home-life', Jewelry:'jewelry'};
+function productArt(product) {
+  if (product.photo) return `<img src="${escape(product.photo)}" referrerpolicy="no-referrer" loading="lazy" alt="${escape(product.name)}">`;
+  return '<span aria-hidden="true"></span>';
+}
+function productMeta(product) {
+  return `<p class="meta product-meta"><span>${escape(product.category)}</span><a href="/?seller=${product.seller}#shop">${escape(product.maker)}</a></p>`;
+}
+function productArtClasses(product) {
+  return `product-art ${colors[product.category]} ${product.demo && !product.photo ? 'demo-art' : ''}`;
+}
+function card(product, session) {
+  return `<article class="card"><a class="${productArtClasses(product)}" href="/product?id=${product.id}" aria-label="View ${escape(product.name)}">${productArt(product)}</a><div class="card-body">${productMeta(product)}<h3><a href="/product?id=${product.id}">${escape(product.name)}</a></h3><div class="card-bottom"><strong>${money(product.price)}</strong>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : '<span class="sold-out">Sold out</span>'}</div></div></article>`;
+}
+async function storefront(url, session) {
+  const query = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
+  const category = url.searchParams.get('category') ?? '';
+  const seller = url.searchParams.get('seller') ?? '';
+  const stockOnly = url.searchParams.get('stock') === '1';
+  const sort = url.searchParams.get('sort') ?? '';
+  const sortOptions = [
+    ['newest', 'Newest', 'p.id DESC'],
+    ['seller', 'Shop name (A–Z)', 'u.name COLLATE NOCASE, p.name COLLATE NOCASE, p.id'],
+    ['price-asc', 'Price: low to high', 'p.price, p.id DESC'],
+    ['price-desc', 'Price: high to low', 'p.price DESC, p.id DESC'],
+    ['name', 'Product name (A–Z)', 'p.name COLLATE NOCASE, p.id'],
+  ];
+  const orderBy = sortOptions.find(([key]) => key === sort)?.[2] ?? sortOptions[0][2];
+  const sellers = await all('SELECT DISTINCT u.id, u.name FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=1 AND u.approved=1 ORDER BY u.name COLLATE NOCASE, u.id');
+  const search = '%' + query + '%';
+  const products = await all(publicProduct + ` AND (? = '' OR p.category=?) AND (? = '' OR p.seller=?) AND (? = 0 OR p.stock > 0) AND (p.name LIKE ? OR p.description LIKE ? OR u.name LIKE ?) ORDER BY ${orderBy}`, category, category, seller, seller, Number(stockOnly), search, search, search);
+  return `<section class="hero"><div class="hero-copy"><p class="eyebrow">THE HANDMADE MARKETPLACE</p><h1>Made by hand.<br><em>Made to keep.</em></h1><p>Discover textiles, homeware and jewelry from independent makers in Bangladesh.</p><a class="button" href="#shop">Explore the shop</a></div><div class="hero-art" role="img" aria-label="Colorful handmade textiles, woven jute and ceramics"></div></section>
+    <section id="shop" class="shop"><div class="section-head"><h2>Shop handmade</h2><a href="/register?role=seller">Open a seller account</a></div>
+    <form class="filters" action="/#shop">${field('Search products', 'q', 'type="search" maxlength="100" placeholder="Try Jamdani or jute"', query)}
+    <label>Category<select name="category"><option value="">All categories</option>${categories.map((name) => `<option ${name === category ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
+    <label>Shop<select name="seller"><option value="">All shops</option>${sellers.map((shop) => `<option value="${shop.id}" ${seller === String(shop.id) ? 'selected' : ''}>${escape(shop.name)}</option>`).join('')}</select></label>
+    <label>Sort by<select name="sort">${sortOptions.map(([key, label]) => `<option value="${key}" ${sort === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    <div class="filter-actions"><label class="check"><input type="checkbox" name="stock" value="1" ${stockOnly ? 'checked' : ''}> In stock only</label>${button('Apply filters')}</div></form>
+    <div class="results"><span>${products.length} ${products.length === 1 ? 'product' : 'products'}</span>${query || category || seller || stockOnly || (sort && sort !== 'newest') ? '<a href="/#shop">Clear filters</a>' : ''}</div>
+    <div class="grid">${products.map((product) => card(product, session)).join('') || '<p>No products found. <a href="/#shop">Clear search</a></p>'}</div></section>`;
+}
+async function productDetail(id, session) {
+  const product = await get(publicProduct + ' AND p.id=?', id);
+  if (!product) fail('Product not found.', 404);
+  return `<section class="detail"><div class="${productArtClasses(product)}">${productArt(product)}</div><div class="panel">${productMeta(product)}<h1>${escape(product.name)}</h1><p>${escape(product.description)}</p><strong>${money(product.price)}</strong><p>${product.stock} in stock</p>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : ''}</div></section>`;
+}
+async function cartItems(cart) {
+  return Promise.all(Object.entries(cart).map(async ([id, quantity]) => ({id, quantity, product: await get(publicProduct + ' AND p.id=?', Number(id))})));
+}
+async function cartPage(user, session) {
+  const items = await cartItems(JSON.parse(session.cart));
+  if (!items.length) return '<section class="panel"><h1>Your cart</h1><p>Your cart is empty.</p><a class="button" href="/#shop">Browse products</a></section>';
+  const total = items.reduce((sum, {product, quantity}) => sum + (product?.price ?? 0) * quantity, 0);
+  const ready = items.every(({product, quantity}) => product && product.stock >= quantity);
+  return `<div class="detail"><section class="panel"><h1>Your cart</h1>${items.map(({id, product, quantity}) => `<div class="row"><div><strong>${escape(product?.name ?? 'Unavailable product')}</strong><p>${quantity} × ${product ? money(product.price) : 'Unavailable'}${product && product.stock < quantity ? ' · Only ' + product.stock + ' available' : ''}</p></div>
+    ${post(session, '/cart/update', hidden('id', id) + field('Quantity', 'quantity', 'type="number" min="0" max="99" required', quantity) + button('Update'))}${post(session, '/cart/update', hidden('id', id) + hidden('quantity', 0) + button('Remove'))}</div>`).join('')}<p><strong>Total ${money(total)}</strong></p></section>
+    <section class="panel"><h2>Checkout</h2><p>Pay cash on delivery.</p>${!ready ? '<p>Update unavailable items before checking out.</p>' : user?.role === 'buyer' ? post(session, '/checkout', field('Delivery address', 'address', 'required maxlength="300" autocomplete="street-address"') + field('Phone number', 'phone', 'required type="tel" maxlength="24" autocomplete="tel"') + button('Place order')) : user ? '<p>Checkout requires a buyer account.</p>' : '<a class="button" href="/login?next=cart">Sign in to check out</a>'}</section></div>`;
+}
+async function ordersPage(user, session, seller = false) {
+  const orders = await all('SELECT * FROM orders WHERE ' + (seller ? 'seller' : 'buyer') + '=? ORDER BY id DESC', user.id);
+  return (await Promise.all(orders.map(async (order) => {
+    const items = await all('SELECT * FROM items WHERE order_id=?', order.id);
+    const next = stages[stages.indexOf(order.status) + 1];
+    return `<article class="panel order"><div class="section-head"><h3>Order #${order.id}</h3><span class="status">${escape(order.status)}</span></div><ul>${items.map((item) => `<li>${escape(item.name)} × ${item.quantity} · ${money(item.price * item.quantity)}</li>`).join('')}</ul><p>${money(order.total)} · Cash on delivery</p><p>${escape(order.address)} · ${escape(order.phone)}</p>${seller && next ? post(session, '/seller/order', hidden('id', order.id) + hidden('status', next) + button('Mark ' + next.toLowerCase())) : ''}</article>`;
+  }))).join('') || '<p>No orders yet.</p>';
+}
+function listingForm(session, product = {}) {
+  return post(session, '/seller/listing', hidden('id', product.id ?? '') +
+    field('Product name', 'name', 'required maxlength="100"', product.name) +
+    field('Photo URL (optional)', 'photo', 'type="url" maxlength="1000" placeholder="https://..."', product.photo) +
+    `<label>Category<select name="category">${categories.map((name) => `<option ${name === product.category ? 'selected' : ''}>${name}</option>`).join('')}</select></label><label>Description<textarea name="description" maxlength="1000" required>${escape(product.description)}</textarea></label>` +
+    field('Price in BDT', 'price', 'required type="number" min="1" max="1000000"', product.price) +
+    field('Stock', 'stock', 'required type="number" min="0" max="100000"', product.stock) + button(product.id ? 'Save product' : 'Submit listing'));
+}
+async function sellerPage(user, session) {
+  requireRole(user, 'seller');
+  if (!user.approved) return '<section class="panel"><h1>Seller studio</h1><p>Your application is waiting for approval.</p></section>';
+  const products = await all('SELECT * FROM products WHERE seller=? ORDER BY id DESC', user.id);
+  return `<h1>Seller studio</h1><div class="detail"><section class="panel"><h2>New listing</h2>${listingForm(session)}</section><section><h2>Your listings</h2>${products.map((product) => `<details class="panel"><summary>${escape(product.name)} · ${product.approved ? 'Published' : 'In review'} · ${product.stock} in stock</summary>${listingForm(session, product)}</details>`).join('') || '<p>Your listings will appear here.</p>'}</section></div><section><h2>Orders</h2>${await ordersPage(user, session, true)}</section>`;
+}
+async function adminPage(user, session) {
+  requireRole(user, 'admin');
+  const sellers = await all("SELECT id,name,email FROM users WHERE role='seller' AND approved=0 ORDER BY id");
+  const products = await all('SELECT p.*, u.name AS maker FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=0 ORDER BY p.id');
+  return `<h1>Moderation</h1><div class="detail"><section class="panel"><h2>Seller applications</h2>${sellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)}</p></div>${post(session, '/admin/seller', hidden('id', seller.id) + button('Approve'))}</div>`).join('') || '<p>No pending applications.</p>'}</section>
+    <section class="panel"><h2>Listings in review</h2>${products.map((product) => `<div class="row"><div><strong>${escape(product.name)}</strong><p>${escape(product.maker)} · ${escape(product.category)} · ${money(product.price)}</p><p>${escape(product.description)}</p></div>${post(session, '/admin/listing', hidden('id', product.id) + button('Publish'))}</div>`).join('') || '<p>No pending listings.</p>'}</section></div>`;
+}
+
+async function issueSession(res, userId = null, cart = '{}') {
+  const token = secret();
+  const secure = process.env.COOKIE_SECURE === '1' || process.env.VERCEL === '1' ? '; Secure' : '';
+  const expiry = Date.now() + 604800000;
+  const session = {token: digest(token), user: userId, csrf: secret(), cart};
+  await run('DELETE FROM sessions WHERE expiry < ?', Date.now());
+  await run('INSERT INTO sessions(token,user,csrf,cart,expiry) VALUES(?,?,?,?,?)', session.token, session.user, session.csrf, session.cart, expiry);
+  res.setHeader('Set-Cookie', `hn=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${secure}`);
+  return session;
+}
+function redirect(res, path) { res.writeHead(303, {Location: path}); res.end(); }
+function number(form, key, min, max) {
+  const raw = form.get(key);
+  const value = Number(raw);
+  if (!raw || !/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < min || value > max) fail('Enter a valid ' + key + '.');
+  return value;
+}
+function value(form, key, min, max) {
+  const result = (form.get(key) ?? '').trim();
+  if (result.length < min || result.length > max) fail('Enter a valid ' + key + '.');
+  return result;
+}
+async function checkout(form, user, session) {
+  requireRole(user, 'buyer');
+  const address = value(form, 'address', 8, 300);
+  const phone = value(form, 'phone', 7, 24);
+  if (!/^\+?[0-9 ()-]+$/.test(phone) || phone.replace(/\D/g, '').length < 7) fail('Enter a valid phone number.');
+  await transaction(async () => {
+    const current = await get('SELECT cart FROM sessions WHERE token=?', session.token);
+    if (!current) fail('Sign in again.', 401);
+    const items = await cartItems(JSON.parse(current.cart));
+    if (!items.length) fail('Your cart is empty.');
+    if (items.some(({product, quantity}) => !product || product.stock < quantity)) fail('An item is out of stock. Review your cart.', 409);
+    const seller = items[0].product.seller;
+    if (items.some(({product}) => product.seller !== seller)) fail('Each order can contain products from one seller.');
+    const total = items.reduce((sum, {product, quantity}) => sum + product.price * quantity, 0);
+    const order = (await run('INSERT INTO orders(buyer,seller,address,phone,total) VALUES(?,?,?,?,?)', user.id, seller, address, phone, total)).lastInsertRowid;
+    for (const {product, quantity} of items) {
+      await run('UPDATE products SET stock=stock-? WHERE id=?', quantity, product.id);
+      await run('INSERT INTO items VALUES(?,?,?,?,?)', order, product.id, product.name, quantity, product.price);
+    }
+    await run("UPDATE sessions SET cart='{}' WHERE token=?", session.token);
+  });
+}
+
+async function handlePost(path, form, user, session, res) {
+  if (form.get('csrf') !== session.csrf) fail('Your form expired. Reload and try again.', 403);
+  switch (path) {
+    case '/register':
+    case '/login': {
+      if (user) fail('Sign out before switching accounts.', 403);
+      const email = value(form, 'email', 3, 254).toLowerCase();
+      const password = form.get('password') ?? '';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8 || password.length > 128) fail('Enter a valid email and a password between 8 and 128 characters.');
+      const existing = await get('SELECT * FROM users WHERE email=?', email);
+      let id;
+      if (path === '/register') {
+        if (existing) fail('An account already uses that email.', 409);
+        id = await createUser(value(form, 'name', 2, 100), email, password, form.get('role') === 'seller' ? 'seller' : 'buyer');
+      } else {
+        if (!existing || !matches(password, existing.password)) fail('Email or password is incorrect.', 401);
+        id = existing.id;
+      }
+      await issueSession(res, id, session.cart);
+      await run('DELETE FROM sessions WHERE token=?', session.token);
+      return form.get('next') === 'cart' ? '/cart' : (await get('SELECT role FROM users WHERE id=?', id)).role === 'seller' ? '/seller' : '/';
+    }
+    case '/logout':
+      await issueSession(res);
+      await run('DELETE FROM sessions WHERE token=?', session.token);
+      return '/';
+    case '/cart/add':
+    case '/cart/update': {
+      const id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
+      await transaction(async () => {
+        const current = await get('SELECT cart FROM sessions WHERE token=?', session.token);
+        if (!current) fail('Reload the page and try again.', 403);
+        const cart = JSON.parse(current.cart);
+        const quantity = path === '/cart/add' ? (cart[id] ?? 0) + 1 : number(form, 'quantity', 0, 99);
+        if (quantity) {
+          const product = await get(publicProduct + ' AND p.id=?', id);
+          if (!product || quantity > product.stock || quantity > 99) fail('That quantity is unavailable.', 409);
+          const incompatible = (await cartItems(cart)).some((item) => item.product && item.product.seller !== product.seller);
+          if (incompatible) fail('Check out or clear your cart before adding products from another seller.', 409);
+          cart[id] = quantity;
+        } else delete cart[id];
+        await run('UPDATE sessions SET cart=? WHERE token=?', JSON.stringify(cart), session.token);
+      });
+      return '/cart';
+    }
+    case '/checkout':
+      await checkout(form, user, session);
+      return '/orders';
+    case '/seller/listing': {
+      requireRole(user, 'seller');
+      if (!user.approved) fail('Your seller account is awaiting approval.', 403);
+      const name = value(form, 'name', 2, 100);
+      const category = value(form, 'category', 1, 30);
+      if (!categories.includes(category)) fail('Choose a valid category.');
+      const description = value(form, 'description', 2, 1000);
+      const photo = value(form, 'photo', 0, 1000);
+      if (photo) {
+        const address = URL.parse(photo);
+        if (!address || address.protocol !== 'https:' || address.username || address.password) fail('Enter a valid HTTPS photo URL.');
+      }
+      const price = number(form, 'price', 1, 1000000);
+      const stock = number(form, 'stock', 0, 100000);
+      if (form.get('id')) {
+        const id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
+        const result = await run('UPDATE products SET approved=CASE WHEN name=? AND category=? AND description=? AND price=? AND photo=? THEN approved ELSE 0 END,name=?,category=?,description=?,price=?,photo=?,stock=? WHERE id=? AND seller=?', name, category, description, price, photo, name, category, description, price, photo, stock, id, user.id);
+        if (!result.changes) fail('Listing not found.', 404);
+      } else await run('INSERT INTO products(seller,name,category,description,price,photo,stock,approved) VALUES(?,?,?,?,?,?,?,0)', user.id, name, category, description, price, photo, stock);
+      return '/seller';
+    }
+    case '/seller/order': {
+      requireRole(user, 'seller');
+      const id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
+      const order = await get('SELECT status FROM orders WHERE id=? AND seller=?', id, user.id);
+      if (!order) fail('Order not found.', 404);
+      const next = stages[stages.indexOf(order.status) + 1];
+      if (!next || form.get('status') !== next) fail('That order update is no longer available.', 409);
+      const result = await run('UPDATE orders SET status=? WHERE id=? AND seller=? AND status=?', next, id, user.id, order.status);
+      if (!result.changes) fail('The order changed. Try again.', 409);
+      return '/seller';
+    }
+    case '/admin/seller':
+    case '/admin/listing': {
+      requireRole(user, 'admin');
+      const id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
+      const result = path === '/admin/seller' ? await run("UPDATE users SET approved=1 WHERE id=? AND role='seller'", id) : await run('UPDATE products SET approved=1 WHERE id=? AND seller IN (SELECT id FROM users WHERE approved=1)', id);
+      if (!result.changes) fail('Record not found.', 404);
+      return '/admin';
+    }
+    default: fail('Page not found.', 404);
+  }
+}
+function authPage(path, url, session) {
+  const register = path === '/register';
+  const title = register ? 'Create account' : 'Sign in';
+  const fromCart = url.searchParams.get('next') === 'cart';
+  const nextQuery = fromCart ? '?next=cart' : '';
+  return `<section class="panel auth"><h1>${title}</h1>${post(session, path, hidden('next', fromCart ? 'cart' : '') +
+    (register ? field('Name', 'name', 'required maxlength="100" autocomplete="name"') : '') +
+    field('Email', 'email', 'type="email" required maxlength="254" autocomplete="email"') +
+    field('Password', 'password', `type="password" required minlength="8" maxlength="128" autocomplete="${register ? 'new-password' : 'current-password'}"`) +
+    (register ? `<label>Account type<select name="role"><option value="buyer">Buyer</option><option value="seller" ${url.searchParams.get('role') === 'seller' ? 'selected' : ''}>Seller</option></select></label>` : '') + button(title))}
+    <p>${register ? `<a href="/login${nextQuery}">Already have an account? Sign in</a>` : `<a href="/register${nextQuery}">Create an account</a>`}</p></section>`;
+}
+async function readForm(req) {
+  if (!req.headers['content-type']?.startsWith('application/x-www-form-urlencoded')) fail('Unsupported form format.', 415);
+  const buffers = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 16000) fail('This form is too large.', 413);
+    buffers.push(chunk);
+  }
+  return new URLSearchParams(Buffer.concat(buffers).toString('utf8'));
+}
+
+export async function handleRequest(req, res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  let user, session;
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    const path = url.pathname;
+    if (path === '/health') { res.end('ok'); return; }
+    if (req.method === 'GET' && assets.has(path)) {
+      const body = readFileSync(new URL('./public' + path, import.meta.url));
+      res.writeHead(200, {'Content-Type': assets.get(path), 'Cache-Control': 'public, max-age=3600'});
+      res.end(body);
+      return;
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    const token = req.headers.cookie?.match(/(?:^|; )hn=([a-f0-9]{64})(?:;|$)/)?.[1];
+    session = token ? await get('SELECT * FROM sessions WHERE token=? AND expiry>?', digest(token), Date.now()) : null;
+    if (req.method === 'POST') {
+      if (!session) fail('Reload the page and try again.', 403);
+      const form = await readForm(req);
+      session = await get('SELECT * FROM sessions WHERE token=? AND expiry>?', session.token, Date.now());
+      if (!session) fail('Reload the page and try again.', 403);
+      user = session.user ? await get('SELECT * FROM users WHERE id=?', session.user) : null;
+      redirect(res, await handlePost(path, form, user, session, res));
+      return;
+    }
+    if (req.method !== 'GET') fail('Method not allowed.', 405);
+    session ??= await issueSession(res);
+    user = session.user ? await get('SELECT * FROM users WHERE id=?', session.user) : null;
+    const routes = {
+      '/': ['Handmade from Bangladesh', () => storefront(url, session)],
+      '/product': ['Product', () => productDetail(Number(url.searchParams.get('id')) || 0, session)],
+      '/cart': ['Cart', () => cartPage(user, session)],
+      '/login': ['Sign in', () => authPage(path, url, session)],
+      '/register': ['Create account', () => authPage(path, url, session)],
+      '/orders': ['My orders', async () => { requireRole(user, 'buyer'); return '<h1>My orders</h1>' + await ordersPage(user, session); }],
+      '/seller': ['Seller studio', () => sellerPage(user, session)],
+      '/admin': ['Moderation', () => adminPage(user, session)],
+    };
+    if (!Object.hasOwn(routes, path)) fail('Page not found.', 404);
+    const [title, render] = routes[path];
+    res.end(page(title, await render(), user, session));
+  } catch (error) {
+    if (!(error instanceof UserError)) console.error(error);
+    res.statusCode = error instanceof UserError ? error.status : 500;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    const message = error instanceof UserError ? error.message : 'Something went wrong. Please try again.';
+    const body = `<section class="panel"><h1>${escape(message)}</h1><p><a href="/cart">View cart</a> · <a href="/login">Sign in</a> · <a href="/">Back to shop</a></p></section>`;
+    res.end(page('HaatNoksha', body, user, session ?? {cart:'{}'}));
+  }
+}

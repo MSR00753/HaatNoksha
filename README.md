@@ -19,7 +19,7 @@ By default, the app creates `data/market.sqlite` when it first starts. Set `DATA
 
 ## Run locally
 
-Install Node.js 24 or later. No package install is required.
+Install Node.js 24 or later. Run `npm ci` to install the hosted database client and enable both integration tests. The local SQLite server can also run without installing packages.
 
 PowerShell
 
@@ -40,7 +40,7 @@ Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` before startup to create the initial admi
 
 ## Verify
 
-Run `npm test` (or `npm.cmd test` in PowerShell). The integration test starts an isolated server and database and exercises moderation, search, concurrent checkout for the last item, seller isolation and order tracking.
+Run `npm test` (or `npm.cmd test` in PowerShell). The integration tests exercise moderation, search, concurrent checkout for the last item, seller isolation, and order tracking with both the built-in SQLite adapter and the Turso client backed by a local test file.
 
 ### Checkout behavior
 
@@ -68,3 +68,12 @@ docker run --rm -p 3000:3000 -v haatnoksha-data:/app/data -e DEMO_CATALOG=1 haat
 For a hosted deployment, mount a persistent volume at `/app/data` when using the Dockerfile, ensure it is writable by the container user, and configure HTTPS through the host. Use `/health` for the HTTP health check and regularly back up the database using SQLite-aware backups. Keep test data on a separate deployment or volume.
 
 Sellers can attach a publicly hosted HTTPS product photo. The app supports cash on delivery and manual fulfillment updates.
+
+### Vercel with Turso
+
+1. Create a fresh SQLite snapshot using SQLite's backup API or `VACUUM INTO` on the current database. Keep the database file private. It contains account and order records.
+2. Import the snapshot into a new private Turso database using [Turso's SQLite import workflow](https://docs.turso.tech/cli/db/import). Verify the imported user, product, and order counts before deployment. Use a separate database for preview deployments that need write access.
+3. Import this repository into Vercel as a Node.js project using Node.js 24. Vercel detects the root `server.ts` entry point. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in the project's production environment before deploying. The hosted app uses secure cookies and the imported database for both reads and writes.
+4. Verify the storefront, sign-in, and a test order on the deployed URL. Keep the same production database configured across redeployments.
+
+Rotate any shared local admin password on the deployment copy before launch. Local demo reseeding and local admin bootstrap are skipped when using Turso. Product images continue to load from their existing URLs.
