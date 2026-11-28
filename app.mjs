@@ -337,7 +337,7 @@ async function readForm(req) {
   return new URLSearchParams(Buffer.concat(buffers).toString('utf8'));
 }
 
-export async function handleRequest(req, res) {
+export default async function handleRequest(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
