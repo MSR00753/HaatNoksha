@@ -179,16 +179,23 @@ async function sellerPage(user, session) {
   const products = await all(`SELECT p.*, ${hasUpload} FROM products p WHERE seller=? ORDER BY id DESC`, user.id);
   return `<h1>Seller studio</h1><div class="detail"><section class="panel"><h2>New listing</h2>${listingForm(session)}</section><section><h2>Your listings</h2>${products.map((product) => `<details class="panel"><summary>${escape(product.name)} · ${product.approved ? 'Published' : 'In review'} · ${product.stock} in stock</summary>${listingForm(session, product)}</details>`).join('') || '<p>Your listings will appear here.</p>'}</section></div><section><h2>Orders</h2>${await ordersPage(user, session, true)}</section>`;
 }
-async function adminPage(user, session) {
+async function adminPage(user, session, url) {
   requireRole(user, 'admin');
+  const sellerQuery = (url.searchParams.get('seller_q') ?? '').trim().slice(0, 150);
   const sellers = await all("SELECT id,name,email FROM users WHERE role='seller' AND approved=0 ORDER BY id");
   const activeSellers = await all(`SELECT u.id,u.name,u.email,COUNT(p.id) AS listings FROM users u
     LEFT JOIN products p ON p.seller=u.id WHERE u.role='seller' AND u.approved=1
-    GROUP BY u.id ORDER BY u.name COLLATE NOCASE, u.id`);
+      AND (instr(lower(u.name),lower(?))>0 OR instr(lower(u.email),lower(?))>0)
+    GROUP BY u.id ORDER BY u.name COLLATE NOCASE, u.id`, sellerQuery, sellerQuery);
   const products = await all(`SELECT p.*, ${hasUpload}, u.name AS maker FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=0 AND u.approved=1 ORDER BY p.id`);
   return `<h1>Moderation</h1><div class="detail"><section class="panel"><h2>Seller applications</h2>${sellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)}</p></div>${post(session, '/admin/seller', hidden('id', seller.id) + button('Approve'))}</div>`).join('') || '<p>No pending applications.</p>'}</section>
     <section class="panel"><h2>Listings in review</h2>${products.map((product) => `<div class="row"><div><strong>${escape(product.name)}</strong><p>${escape(product.maker)} · ${escape(product.category)} · ${money(product.price)}</p><p>${escape(product.description)}</p>${product.has_upload || product.photo ? `<div class="${productArtClasses(product)}">${productArt(product)}</div>` : ''}</div>${post(session, '/admin/listing', hidden('id', product.id) + button('Publish'))}</div>`).join('') || '<p>No pending listings.</p>'}</section></div>
-    <section class="panel"><h2>Active sellers</h2>${activeSellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)} · ${seller.listings} listings</p></div><details><summary>Remove seller</summary><p>This closes the seller account and removes all its listings from the shop. Existing orders stay in order history.</p>${post(session, '/admin/seller/remove', hidden('id', seller.id) + button('Confirm removal'))}</details></div>`).join('') || '<p>No active sellers.</p>'}</section>`;
+    <section class="panel" id="active-sellers"><h2>Active sellers</h2>
+      <form action="/admin#active-sellers" role="search" aria-label="Active sellers">
+        ${field('Search sellers', 'seller_q', 'type="search" maxlength="150" placeholder="Seller name or email"', sellerQuery)}
+        <div class="filter-actions">${button('Search')}${sellerQuery ? '<a href="/admin#active-sellers">Clear search</a>' : ''}</div>
+      </form>
+      ${activeSellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)} · ${seller.listings} listings</p></div><details><summary>Remove seller</summary><p>This closes the seller account and removes all its listings from the shop. Existing orders stay in order history.</p>${post(session, '/admin/seller/remove', hidden('id', seller.id) + button('Confirm removal'))}</details></div>`).join('') || `<p>${sellerQuery ? 'No active sellers match your search.' : 'No active sellers.'}</p>`}</section>`;
 }
 
 async function issueSession(res, userId = null, cart = '{}') {
@@ -453,7 +460,7 @@ export default async function handleRequest(req, res) {
       '/register': ['Create account', () => authPage(path, url, session)],
       '/orders': ['My orders', async () => { requireRole(user, 'buyer'); return '<h1>My orders</h1>' + await ordersPage(user, session); }],
       '/seller': ['Seller studio', () => sellerPage(user, session)],
-      '/admin': ['Moderation', () => adminPage(user, session)],
+      '/admin': ['Moderation', () => adminPage(user, session, url)],
     };
     if (!Object.hasOwn(routes, path)) fail('Page not found.', 404);
     const [title, render] = routes[path];

@@ -107,6 +107,10 @@ async function marketplaceFlow(t, useLibsql) {
   await admin('/admin');
   await form(admin, '/admin/seller', {id:'2'});
   await form(admin, '/admin/seller', {id:'3'});
+  const sellerSearch = (await admin('/admin?seller_q=FIRST%40EXAMPLE.TEST')).html;
+  assert.match(sellerSearch, /first@example.test/);
+  assert.doesNotMatch(sellerSearch, /second@example.test/);
+  assert.match((await admin('/admin?seller_q=unknown')).html, /No active sellers match/);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFMkAAAAASUVORK5CYII=', 'base64');
   function withPhoto(fields, bytes) {
     const upload = new FormData();
