@@ -115,3 +115,10 @@ footer span { color: var(--muted); font-size: .9rem; font-weight: 400; }
   .filters > label:first-child { grid-column: 1 / -1; }
   .grid { grid-template-columns: 1fr; }
 }
+.product-art { position: relative; }
+.product-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.demo-art { background-image: url('/products.png'); background-size: 300% auto; background-repeat: no-repeat; }
+.demo-art span { display: none; }
+.demo-art.textiles { background-position: 0 center; }
+.demo-art.home-life { background-position: 50% center; }
+.demo-art.jewelry { background-position: 100% center; }

@@ -16,6 +16,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, buyer INTEGER NOT NULL REFERENCES users, seller INTEGER NOT NULL REFERENCES users, address TEXT NOT NULL, phone TEXT NOT NULL, total INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'Placed', created TEXT DEFAULT CURRENT_TIMESTAMP);
   CREATE TABLE IF NOT EXISTS items(order_id INTEGER NOT NULL REFERENCES orders, product INTEGER NOT NULL REFERENCES products, name TEXT NOT NULL, quantity INTEGER NOT NULL, price INTEGER NOT NULL);
 `);
+if (!db.prepare('PRAGMA table_info(products)').all().some((column) => column.name === 'photo')) {
+  db.exec("ALTER TABLE products ADD COLUMN photo TEXT NOT NULL DEFAULT ''");
+}
 const get = (sql, ...args) => db.prepare(sql).get(...args);
 const all = (sql, ...args) => db.prepare(sql).all(...args);
 const run = (sql, ...args) => db.prepare(sql).run(...args);
@@ -61,14 +64,14 @@ if (process.env.DEMO_CATALOG === '1') {
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
 const money = (value) => 'BDT ' + Number(value).toLocaleString('en-BD');
 const stages = ['Placed', 'Confirmed', 'Shipped', 'Delivered'];
-const publicProduct = 'SELECT p.*, u.name AS maker FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=1 AND u.approved=1';
+const publicProduct = "SELECT p.*, u.name AS maker, u.email='catalog@example.invalid' AS demo FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=1 AND u.approved=1";
 const csrf = (session) => `<input type="hidden" name="csrf" value="${session.csrf}">`;
 const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escape(value)}">`;
 const button = (label) => `<button>${label}</button>`;
 const post = (session, action, contents) => `<form method="post" action="${action}">${csrf(session)}${contents}</form>`;
 const field = (label, name, options = '', value = '') => `<label>${label}<input name="${name}" value="${escape(value)}" ${options}></label>`;
 const assets = new Map([
-  ['/logo.png', 'image/png'], ['/hero.png', 'image/png'], ['/style.css', 'text/css; charset=utf-8'],
+  ['/logo.png', 'image/png'], ['/hero.png', 'image/png'], ['/products.png', 'image/png'], ['/style.css', 'text/css; charset=utf-8'],
 ]);
 class UserError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -90,8 +93,12 @@ function page(title, body, user, session) {
     <main class="wrap">${body}</main><footer><div class="wrap">HaatNoksha <span>Handmade in Bangladesh</span></div></footer></body></html>`;
 }
 const colors = {Textiles:'textiles', 'Home & living':'home-life', Jewelry:'jewelry'};
+function productArt(product) {
+  if (product.photo) return `<img src="${escape(product.photo)}" referrerpolicy="no-referrer" loading="lazy" alt="${escape(product.name)}">`;
+  return '<span aria-hidden="true"></span>';
+}
 function card(product, session) {
-  return `<article class="card"><a class="product-art ${colors[product.category]}" href="/product?id=${product.id}" aria-label="View ${escape(product.name)}"><span aria-hidden="true"></span></a><div class="card-body"><p class="meta">${escape(product.category)} · ${escape(product.maker)}</p><h3><a href="/product?id=${product.id}">${escape(product.name)}</a></h3><div class="card-bottom"><strong>${money(product.price)}</strong>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : '<span class="meta">Sold out</span>'}</div></div></article>`;
+  return `<article class="card"><a class="product-art ${colors[product.category]} ${product.demo ? 'demo-art' : ''}" href="/product?id=${product.id}" aria-label="View ${escape(product.name)}">${productArt(product)}</a><div class="card-body"><p class="meta">${escape(product.category)} · ${escape(product.maker)}</p><h3><a href="/product?id=${product.id}">${escape(product.name)}</a></h3><div class="card-bottom"><strong>${money(product.price)}</strong>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : '<span class="meta">Sold out</span>'}</div></div></article>`;
 }
 function storefront(url, session) {
   const query = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
@@ -107,7 +114,7 @@ function storefront(url, session) {
 function productDetail(id, session) {
   const product = get(publicProduct + ' AND p.id=?', id);
   if (!product) fail('Product not found.', 404);
-  return `<section class="detail"><div class="product-art ${colors[product.category]}" aria-hidden="true"><span></span></div><div class="panel"><p class="meta">${escape(product.category)} · ${escape(product.maker)}</p><h1>${escape(product.name)}</h1><p>${escape(product.description)}</p><strong>${money(product.price)}</strong><p>${product.stock} in stock</p>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : ''}</div></section>`;
+  return `<section class="detail"><div class="product-art ${colors[product.category]} ${product.demo ? 'demo-art' : ''}">${productArt(product)}</div><div class="panel"><p class="meta">${escape(product.category)} · ${escape(product.maker)}</p><h1>${escape(product.name)}</h1><p>${escape(product.description)}</p><strong>${money(product.price)}</strong><p>${product.stock} in stock</p>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : ''}</div></section>`;
 }
 function cartItems(cart) {
   return Object.entries(cart).map(([id, quantity]) => ({id, quantity, product: get(publicProduct + ' AND p.id=?', Number(id))}));
@@ -132,6 +139,7 @@ function ordersPage(user, session, seller = false) {
 function listingForm(session, product = {}) {
   return post(session, '/seller/listing', hidden('id', product.id ?? '') +
     field('Product name', 'name', 'required maxlength="100"', product.name) +
+    field('Photo URL (optional)', 'photo', 'type="url" maxlength="1000" placeholder="https://..."', product.photo) +
     `<label>Category<select name="category">${categories.map((name) => `<option ${name === product.category ? 'selected' : ''}>${name}</option>`).join('')}</select></label><label>Description<textarea name="description" maxlength="1000" required>${escape(product.description)}</textarea></label>` +
     field('Price in BDT', 'price', 'required type="number" min="1" max="1000000"', product.price) +
     field('Stock', 'stock', 'required type="number" min="0" max="100000"', product.stock) + button(product.id ? 'Save product' : 'Submit listing'));
@@ -251,13 +259,18 @@ function handlePost(path, form, user, session, res) {
       const category = value(form, 'category', 1, 30);
       if (!categories.includes(category)) fail('Choose a valid category.');
       const description = value(form, 'description', 2, 1000);
+      const photo = value(form, 'photo', 0, 1000);
+      if (photo) {
+        const address = URL.parse(photo);
+        if (!address || address.protocol !== 'https:' || address.username || address.password) fail('Enter a valid HTTPS photo URL.');
+      }
       const price = number(form, 'price', 1, 1000000);
       const stock = number(form, 'stock', 0, 100000);
       if (form.get('id')) {
         const id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
-        const result = run('UPDATE products SET approved=CASE WHEN name=? AND category=? AND description=? AND price=? THEN approved ELSE 0 END,name=?,category=?,description=?,price=?,stock=? WHERE id=? AND seller=?', name, category, description, price, name, category, description, price, stock, id, user.id);
+        const result = run('UPDATE products SET approved=CASE WHEN name=? AND category=? AND description=? AND price=? AND photo=? THEN approved ELSE 0 END,name=?,category=?,description=?,price=?,photo=?,stock=? WHERE id=? AND seller=?', name, category, description, price, photo, name, category, description, price, photo, stock, id, user.id);
         if (!result.changes) fail('Listing not found.', 404);
-      } else run('INSERT INTO products(seller,name,category,description,price,stock,approved) VALUES(?,?,?,?,?,?,0)', user.id, name, category, description, price, stock);
+      } else run('INSERT INTO products(seller,name,category,description,price,photo,stock,approved) VALUES(?,?,?,?,?,?,?,0)', user.id, name, category, description, price, photo, stock);
       return '/seller';
     }
     case '/seller/order': {
@@ -285,12 +298,14 @@ function handlePost(path, form, user, session, res) {
 function authPage(path, url, session) {
   const register = path === '/register';
   const title = register ? 'Create account' : 'Sign in';
-  return `<section class="panel auth"><h1>${title}</h1>${post(session, path, hidden('next', url.searchParams.get('next') ?? '') +
+  const fromCart = url.searchParams.get('next') === 'cart';
+  const nextQuery = fromCart ? '?next=cart' : '';
+  return `<section class="panel auth"><h1>${title}</h1>${post(session, path, hidden('next', fromCart ? 'cart' : '') +
     (register ? field('Name', 'name', 'required maxlength="100" autocomplete="name"') : '') +
     field('Email', 'email', 'type="email" required maxlength="254" autocomplete="email"') +
     field('Password', 'password', `type="password" required minlength="8" maxlength="128" autocomplete="${register ? 'new-password' : 'current-password'}"`) +
     (register ? `<label>Account type<select name="role"><option value="buyer">Buyer</option><option value="seller" ${url.searchParams.get('role') === 'seller' ? 'selected' : ''}>Seller</option></select></label>` : '') + button(title))}
-    <p>${register ? '<a href="/login">Already have an account? Sign in</a>' : '<a href="/register">Create an account</a>'}</p></section>`;
+    <p>${register ? `<a href="/login${nextQuery}">Already have an account? Sign in</a>` : `<a href="/register${nextQuery}">Create an account</a>`}</p></section>`;
 }
 async function readForm(req) {
   if (!req.headers['content-type']?.startsWith('application/x-www-form-urlencoded')) fail('Unsupported form format.', 415);
@@ -307,7 +322,7 @@ async function readForm(req) {
 const server = createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   let user, session;
   try {
     const url = new URL(req.url, 'http://localhost');
