@@ -26,10 +26,17 @@ function browser(base) {
     const options = {headers, redirect:'manual'};
     if (values) {
       options.method = 'POST';
-      options.body = new URLSearchParams({...values, csrf});
+      if (values instanceof FormData) {
+        values.set('csrf', csrf);
+        options.body = values;
+      } else options.body = new URLSearchParams({...values, csrf});
     }
     const response = await fetch(base + path, options);
     cookie = response.headers.get('set-cookie')?.split(';')[0] ?? cookie;
+    const type = response.headers.get('content-type');
+    if (type?.startsWith('image/')) {
+      return {status:response.status, type, bytes:Buffer.from(await response.arrayBuffer())};
+    }
     const html = await response.text();
     csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1] ?? csrf;
     return {status:response.status, location:response.headers.get('location'), html};
@@ -100,10 +107,31 @@ async function marketplaceFlow(t, useLibsql) {
   await admin('/admin');
   await form(admin, '/admin/seller', {id:'2'});
   await form(admin, '/admin/seller', {id:'3'});
-  await form(seller, '/seller/listing', listing);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFMkAAAAASUVORK5CYII=', 'base64');
+  function withPhoto(fields, bytes) {
+    const upload = new FormData();
+    for (const [key, val] of Object.entries(fields)) upload.set(key, val);
+    upload.set('photo_file', new Blob([bytes], {type:'image/png'}), 'photo.png');
+    return upload;
+  }
+  const listingWithUrl = {...listing, photo:'https://example.test/fallback.png'};
+  await form(seller, '/seller/listing', withPhoto(listingWithUrl, 'not an image'), 415);
+  await form(seller, '/seller/listing', withPhoto(listingWithUrl, png));
   assert.equal((await buyer('/product?id=1')).status, 404);
-  await form(otherSeller, '/seller/listing', {...listing, id:'1'}, 404);
+  assert.equal((await buyer('/product-image?id=1')).status, 404);
+  assert.equal((await otherSeller('/product-image?id=1')).status, 404);
+  assert.deepEqual((await seller('/product-image?id=1')).bytes, png);
+  assert.deepEqual((await admin('/product-image?id=1')).bytes, png);
+  await form(otherSeller, '/seller/listing', withPhoto({...listing, id:'1'}, png), 404);
   await form(admin, '/admin/listing', {id:'1'});
+  const publishedImage = await buyer('/product-image?id=1');
+  assert.equal(publishedImage.type, 'image/png');
+  assert.deepEqual(publishedImage.bytes, png);
+  assert.match((await buyer('/product?id=1')).html, /src="\/product-image\?id=1"/);
+  await form(seller, '/seller/listing', {...listingWithUrl, id:'1', remove_photo:'1'});
+  assert.equal((await buyer('/product-image?id=1')).status, 404);
+  await form(admin, '/admin/listing', {id:'1'});
+  assert.match((await buyer('/product?id=1')).html, /src="https:\/\/example.test\/fallback.png"/);
   const results = await buyer('/?q=jamdani&category=Textiles');
   assert.match(results.html, /Handwoven Jamdani Scarf/);
   assert.doesNotMatch((await buyer('/?category=Jewelry')).html, /Handwoven Jamdani Scarf/);

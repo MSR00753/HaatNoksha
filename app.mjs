@@ -9,6 +9,12 @@ initializeLocal(`
   CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, buyer INTEGER NOT NULL REFERENCES users, seller INTEGER NOT NULL REFERENCES users, address TEXT NOT NULL, phone TEXT NOT NULL, total INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'Placed', created TEXT DEFAULT CURRENT_TIMESTAMP);
   CREATE TABLE IF NOT EXISTS items(order_id INTEGER NOT NULL REFERENCES orders, product INTEGER NOT NULL REFERENCES products, name TEXT NOT NULL, quantity INTEGER NOT NULL, price INTEGER NOT NULL);
 `);
+await run(`CREATE TABLE IF NOT EXISTS product_images (
+  product_id INTEGER PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+  media_type TEXT NOT NULL CHECK(media_type IN ('image/jpeg', 'image/png')),
+  content BLOB NOT NULL
+)`);
+const maxPhotoBytes = 1024 * 1024;
 const secret = () => randomBytes(32).toString('hex');
 const digest = (token) => createHash('sha256').update(token).digest('hex');
 function passwordHash(password, salt = secret()) {
@@ -61,11 +67,12 @@ if (!isRemoteDatabase && process.env.DEMO_CATALOG === '1') {
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
 const money = (value) => 'BDT ' + Number(value).toLocaleString('en-BD');
 const stages = ['Placed', 'Confirmed', 'Shipped', 'Delivered'];
-const publicProduct = "SELECT p.*, u.name AS maker, u.email='catalog@example.invalid' AS demo FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=1 AND u.approved=1";
+const hasUpload = 'EXISTS (SELECT 1 FROM product_images WHERE product_id=p.id) AS has_upload';
+const publicProduct = `SELECT p.*, ${hasUpload}, u.name AS maker, u.email='catalog@example.invalid' AS demo FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=1 AND u.approved=1`;
 const csrf = (session) => `<input type="hidden" name="csrf" value="${session.csrf}">`;
 const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escape(value)}">`;
 const button = (label) => `<button>${label}</button>`;
-const post = (session, action, contents) => `<form method="post" action="${action}">${csrf(session)}${contents}</form>`;
+const post = (session, action, contents, multipart = false) => `<form method="post" action="${action}"${multipart ? ' enctype="multipart/form-data"' : ''}>${csrf(session)}${contents}</form>`;
 const field = (label, name, options = '', value = '') => `<label>${label}<input name="${name}" value="${escape(value)}" ${options}></label>`;
 const assets = new Map([
   ['/logo.png', 'image/png'], ['/hero.png', 'image/png'], ['/products.png', 'image/png'], ['/style.css', 'text/css; charset=utf-8'],
@@ -91,14 +98,15 @@ function page(title, body, user, session) {
 }
 const colors = {Textiles:'textiles', 'Home & living':'home-life', Jewelry:'jewelry'};
 function productArt(product) {
-  if (product.photo) return `<img src="${escape(product.photo)}" referrerpolicy="no-referrer" loading="lazy" alt="${escape(product.name)}">`;
+  const src = product.has_upload ? '/product-image?id=' + product.id : product.photo;
+  if (src) return `<img src="${escape(src)}" referrerpolicy="no-referrer" loading="lazy" alt="${escape(product.name)}">`;
   return '<span aria-hidden="true"></span>';
 }
 function productMeta(product) {
   return `<p class="meta product-meta"><span>${escape(product.category)}</span><a href="/?seller=${product.seller}#shop">${escape(product.maker)}</a></p>`;
 }
 function productArtClasses(product) {
-  return `product-art ${colors[product.category]} ${product.demo && !product.photo ? 'demo-art' : ''}`;
+  return `product-art ${colors[product.category]} ${product.demo && !product.photo && !product.has_upload ? 'demo-art' : ''}`;
 }
 function card(product, session) {
   return `<article class="card"><a class="${productArtClasses(product)}" href="/product?id=${product.id}" aria-label="View ${escape(product.name)}">${productArt(product)}</a><div class="card-body">${productMeta(product)}<h3><a href="/product?id=${product.id}">${escape(product.name)}</a></h3><div class="card-bottom"><strong>${money(product.price)}</strong>${product.stock ? post(session, '/cart/add', hidden('id', product.id) + button('Add to cart')) : '<span class="sold-out">Sold out</span>'}</div></div></article>`;
@@ -159,22 +167,24 @@ function listingForm(session, product = {}) {
   return post(session, '/seller/listing', hidden('id', product.id ?? '') +
     field('Product name', 'name', 'required maxlength="100"', product.name) +
     field('Photo URL (optional)', 'photo', 'type="url" maxlength="1000" placeholder="https://..."', product.photo) +
+    '<label>Upload photo (optional)<input type="file" name="photo_file" accept="image/jpeg,image/png,.jpg,.jpeg,.png"><span class="meta">JPG or PNG, up to 1 MB. An uploaded photo takes priority over the URL.</span></label>' +
+    (product.has_upload ? `<a href="/product-image?id=${product.id}" target="_blank" rel="noopener">View uploaded photo</a><label class="check"><input type="checkbox" name="remove_photo" value="1"> Remove uploaded photo</label>` : '') +
     `<label>Category<select name="category">${categories.map((name) => `<option ${name === product.category ? 'selected' : ''}>${name}</option>`).join('')}</select></label><label>Description<textarea name="description" maxlength="1000" required>${escape(product.description)}</textarea></label>` +
     field('Price in BDT', 'price', 'required type="number" min="1" max="1000000"', product.price) +
-    field('Stock', 'stock', 'required type="number" min="0" max="100000"', product.stock) + button(product.id ? 'Save product' : 'Submit listing'));
+    field('Stock', 'stock', 'required type="number" min="0" max="100000"', product.stock) + button(product.id ? 'Save product' : 'Submit listing'), true);
 }
 async function sellerPage(user, session) {
   requireRole(user, 'seller');
   if (!user.approved) return '<section class="panel"><h1>Seller studio</h1><p>Your application is waiting for approval.</p></section>';
-  const products = await all('SELECT * FROM products WHERE seller=? ORDER BY id DESC', user.id);
+  const products = await all(`SELECT p.*, ${hasUpload} FROM products p WHERE seller=? ORDER BY id DESC`, user.id);
   return `<h1>Seller studio</h1><div class="detail"><section class="panel"><h2>New listing</h2>${listingForm(session)}</section><section><h2>Your listings</h2>${products.map((product) => `<details class="panel"><summary>${escape(product.name)} · ${product.approved ? 'Published' : 'In review'} · ${product.stock} in stock</summary>${listingForm(session, product)}</details>`).join('') || '<p>Your listings will appear here.</p>'}</section></div><section><h2>Orders</h2>${await ordersPage(user, session, true)}</section>`;
 }
 async function adminPage(user, session) {
   requireRole(user, 'admin');
   const sellers = await all("SELECT id,name,email FROM users WHERE role='seller' AND approved=0 ORDER BY id");
-  const products = await all('SELECT p.*, u.name AS maker FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=0 ORDER BY p.id');
+  const products = await all(`SELECT p.*, ${hasUpload}, u.name AS maker FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=0 ORDER BY p.id`);
   return `<h1>Moderation</h1><div class="detail"><section class="panel"><h2>Seller applications</h2>${sellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)}</p></div>${post(session, '/admin/seller', hidden('id', seller.id) + button('Approve'))}</div>`).join('') || '<p>No pending applications.</p>'}</section>
-    <section class="panel"><h2>Listings in review</h2>${products.map((product) => `<div class="row"><div><strong>${escape(product.name)}</strong><p>${escape(product.maker)} · ${escape(product.category)} · ${money(product.price)}</p><p>${escape(product.description)}</p></div>${post(session, '/admin/listing', hidden('id', product.id) + button('Publish'))}</div>`).join('') || '<p>No pending listings.</p>'}</section></div>`;
+    <section class="panel"><h2>Listings in review</h2>${products.map((product) => `<div class="row"><div><strong>${escape(product.name)}</strong><p>${escape(product.maker)} · ${escape(product.category)} · ${money(product.price)}</p><p>${escape(product.description)}</p>${product.has_upload || product.photo ? `<div class="${productArtClasses(product)}">${productArt(product)}</div>` : ''}</div>${post(session, '/admin/listing', hidden('id', product.id) + button('Publish'))}</div>`).join('') || '<p>No pending listings.</p>'}</section></div>`;
 }
 
 async function issueSession(res, userId = null, cart = '{}') {
@@ -195,9 +205,24 @@ function number(form, key, min, max) {
   return value;
 }
 function value(form, key, min, max) {
-  const result = (form.get(key) ?? '').trim();
+  const raw = form.get(key) ?? '';
+  if (typeof raw !== 'string') fail('Enter a valid ' + key + '.');
+  const result = raw.trim();
   if (result.length < min || result.length > max) fail('Enter a valid ' + key + '.');
   return result;
+}
+async function readListingImage(form) {
+  const file = form.get('photo_file');
+  if (file === null || (file instanceof File && !file.name && !file.size)) return null;
+  if (!(file instanceof File) || !file.size) fail('Choose a JPG or PNG photo.');
+  if (file.size > maxPhotoBytes) fail('Choose a photo up to 1 MB.', 413);
+  const content = Buffer.from(await file.arrayBuffer());
+  const png = content.length >= 45 && content.subarray(0, 16).toString('hex') === '89504e470d0a1a0a0000000d49484452' &&
+    content.subarray(-12).toString('hex') === '0000000049454e44ae426082';
+  const jpeg = content.length >= 16 && content.subarray(0, 3).toString('hex') === 'ffd8ff' &&
+    content.subarray(-2).toString('hex') === 'ffd9';
+  if (!png && !jpeg) fail('Choose a valid JPG or PNG photo.', 415);
+  return {content, type: png ? 'image/png' : 'image/jpeg'};
 }
 async function checkout(form, user, session) {
   requireRole(user, 'buyer');
@@ -284,11 +309,24 @@ async function handlePost(path, form, user, session, res) {
       }
       const price = number(form, 'price', 1, 1000000);
       const stock = number(form, 'stock', 0, 100000);
-      if (form.get('id')) {
-        const id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
-        const result = await run('UPDATE products SET approved=CASE WHEN name=? AND category=? AND description=? AND price=? AND photo=? THEN approved ELSE 0 END,name=?,category=?,description=?,price=?,photo=?,stock=? WHERE id=? AND seller=?', name, category, description, price, photo, name, category, description, price, photo, stock, id, user.id);
-        if (!result.changes) fail('Listing not found.', 404);
-      } else await run('INSERT INTO products(seller,name,category,description,price,photo,stock,approved) VALUES(?,?,?,?,?,?,?,0)', user.id, name, category, description, price, photo, stock);
+      const image = await readListingImage(form);
+      const remove = form.get('remove_photo') === '1';
+      await transaction(async () => {
+        let id;
+        if (form.get('id')) {
+          id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
+          const result = await run('UPDATE products SET approved=CASE WHEN ?=0 AND name=? AND category=? AND description=? AND price=? AND photo=? THEN approved ELSE 0 END,name=?,category=?,description=?,price=?,photo=?,stock=? WHERE id=? AND seller=?', Number(Boolean(image) || remove), name, category, description, price, photo, name, category, description, price, photo, stock, id, user.id);
+          if (!result.changes) fail('Listing not found.', 404);
+        } else {
+          const result = await run('INSERT INTO products(seller,name,category,description,price,photo,stock,approved) VALUES(?,?,?,?,?,?,?,0)', user.id, name, category, description, price, photo, stock);
+          id = result.lastInsertRowid;
+        }
+        if (image) {
+          await run('INSERT INTO product_images(product_id,media_type,content) VALUES (?,?,?) ON CONFLICT(product_id) DO UPDATE SET media_type=excluded.media_type,content=excluded.content', id, image.type, image.content);
+        } else if (remove) {
+          await run('DELETE FROM product_images WHERE product_id=?', id);
+        }
+      });
       return '/seller';
     }
     case '/seller/order': {
@@ -325,16 +363,26 @@ function authPage(path, url, session) {
     (register ? `<label>Account type<select name="role"><option value="buyer">Buyer</option><option value="seller" ${url.searchParams.get('role') === 'seller' ? 'selected' : ''}>Seller</option></select></label>` : '') + button(title))}
     <p>${register ? `<a href="/login${nextQuery}">Already have an account? Sign in</a>` : `<a href="/register${nextQuery}">Create an account</a>`}</p></section>`;
 }
-async function readForm(req) {
-  if (!req.headers['content-type']?.startsWith('application/x-www-form-urlencoded')) fail('Unsupported form format.', 415);
+async function readForm(req, path) {
+  const type = req.headers['content-type'] ?? '';
+  const multipart = path === '/seller/listing' && type.toLowerCase().startsWith('multipart/form-data;');
+  if (!multipart && !type.startsWith('application/x-www-form-urlencoded')) fail('Unsupported form format.', 415);
+  const limit = multipart ? maxPhotoBytes + 16000 : 16000;
+  if (Number(req.headers['content-length']) > limit) fail('This form is too large.', 413);
   const buffers = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 16000) fail('This form is too large.', 413);
+    if (size > limit) fail('This form is too large.', 413);
     buffers.push(chunk);
   }
-  return new URLSearchParams(Buffer.concat(buffers).toString('utf8'));
+  const body = Buffer.concat(buffers);
+  if (!multipart) return new URLSearchParams(body.toString('utf8'));
+  try {
+    return await new Response(body, {headers: {'Content-Type': type}}).formData();
+  } catch {
+    fail('The uploaded form could not be read.');
+  }
 }
 
 export default async function handleRequest(req, res) {
@@ -356,9 +404,21 @@ export default async function handleRequest(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     const token = req.headers.cookie?.match(/(?:^|; )hn=([a-f0-9]{64})(?:;|$)/)?.[1];
     session = token ? await get('SELECT * FROM sessions WHERE token=? AND expiry>?', digest(token), Date.now()) : null;
+    if (req.method === 'GET' && path === '/product-image') {
+      user = session?.user ? await get('SELECT id,role FROM users WHERE id=?', session.user) : null;
+      const id = Number(url.searchParams.get('id'));
+      if (!Number.isSafeInteger(id) || id < 1) fail('Photo not found.', 404);
+      const image = await get(`SELECT i.media_type, i.content FROM product_images i
+        JOIN products p ON p.id=i.product_id JOIN users u ON u.id=p.seller
+        WHERE p.id=? AND ((p.approved=1 AND u.approved=1) OR p.seller=? OR ?='admin')`, id, user?.id ?? 0, user?.role ?? '');
+      if (!image) fail('Photo not found.', 404);
+      res.setHeader('Content-Type', image.media_type);
+      res.end(Buffer.from(image.content));
+      return;
+    }
     if (req.method === 'POST') {
       if (!session) fail('Reload the page and try again.', 403);
-      const form = await readForm(req);
+      const form = await readForm(req, path);
       session = await get('SELECT * FROM sessions WHERE token=? AND expiry>?', session.token, Date.now());
       if (!session) fail('Reload the page and try again.', 403);
       user = session.user ? await get('SELECT * FROM users WHERE id=?', session.user) : null;

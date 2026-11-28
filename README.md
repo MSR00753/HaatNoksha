@@ -67,7 +67,7 @@ docker run --rm -p 3000:3000 -v haatnoksha-data:/app/data -e DEMO_CATALOG=1 haat
 
 For a hosted deployment, mount a persistent volume at `/app/data` when using the Dockerfile, ensure it is writable by the container user, and configure HTTPS through the host. Use `/health` for the HTTP health check and regularly back up the database using SQLite-aware backups. Keep test data on a separate deployment or volume.
 
-Sellers can attach a publicly hosted HTTPS product photo. The app supports cash on delivery and manual fulfillment updates.
+Sellers can paste a public HTTPS photo link or upload a JPG or PNG up to 1 MB. An uploaded photo takes priority and is stored in the same database as the listing. Removing it restores the URL photo if present. Photo changes send the listing back for review. The app supports cash on delivery and manual fulfillment updates.
 
 ### Vercel with Turso
 
