@@ -2,6 +2,21 @@
 
 A colorful marketplace for handmade products from Bangladesh. Buyers can find products, place cash-on-delivery orders and track delivery. Sellers manage listings, stock and fulfillment. An admin approves seller applications and publishes listings.
 
+## Technology stack
+
+| Area | Implementation |
+| --- | --- |
+| Frontend | Server-rendered HTML and plain CSS. CSS Grid, Flexbox, and media queries support responsive layouts, with sticky navigation and footer. |
+| Backend | JavaScript ES modules on Node.js 24 or later. The built-in `node:http` module handles routes, form submissions, and static assets. |
+| Database | SQLite via the built-in `node:sqlite` module. The database stores users, sessions, carts, products, orders, and order items. |
+| Authentication | Passwords hashed with `scrypt`, cookie-based sessions, CSRF tokens on forms, and server-side access checks for buyers, sellers, and admins. |
+| Checkout | Cash on delivery. A SQLite transaction creates the order, decrements stock, and clears the cart together. |
+| Images | The logo, hero image, and bundled demo artwork were generated with ImageGen. Sellers can provide a public HTTPS URL for a product photo. |
+| Testing | The built-in `node:test` runner exercises the marketplace through HTTP using an isolated SQLite database. |
+| Deployment | GitHub hosts the source code. The included Dockerfile runs the app on Node.js with a writable volume for SQLite. |
+
+By default, the app creates `data/market.sqlite` when it first starts. Set `DATA_DIR` to use a different directory. The built-in demo catalog is created at startup when enabled. Extra accounts, listings, and photo URLs added to a local database are specific to that installation.
+
 ## Run locally
 
 Install Node.js 24 or later. No package install is required.
