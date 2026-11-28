@@ -1,4 +1,4 @@
-﻿import { createServer } from 'node:http';
+import { createServer } from 'node:http';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -83,7 +83,7 @@ function requireRole(user, ...roles) {
 }
 function page(title, body, user, session) {
   const count = Object.values(JSON.parse(session.cart)).reduce((sum, quantity) => sum + quantity, 0);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=2"></head><body>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=3"></head><body>
     <a class="skip-link" href="#main">Skip to content</a><header class="topbar"><div class="wrap nav"><a href="/" aria-label="HaatNoksha home"><img class="logo" src="/logo.png" alt="HaatNoksha" width="184" height="60"></a><nav aria-label="Main navigation"><a href="/#shop">Shop</a>
     ${user?.role === 'buyer' ? '<a href="/orders">My orders</a>' : ''}
     ${user?.role === 'seller' ? '<a href="/seller">Seller studio</a>' : ''}

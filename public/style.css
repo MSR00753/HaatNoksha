@@ -64,11 +64,24 @@ select { appearance: none; padding-right: 2rem; background: white right .9rem ce
 textarea { min-height: 100px; resize: vertical; }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .card, .panel { background: white; border: 1px solid var(--line); border-radius: 18px; }
-.card { display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 3px 12px #35103c0a; }
-.card-body { display: flex; flex: 1; flex-direction: column; padding: 1rem; }
+.card {
+  display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 2px 5px #35103c0a, 0 9px 22px #35103c12;
+  transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
+}
+.card:focus-within { border-color: #aa79d0; box-shadow: 0 8px 24px #35103c22; }
+@media (hover: hover) and (pointer: fine) {
+  .card:hover { transform: translateY(-4px); border-color: #d9bce9; box-shadow: 0 5px 10px #35103c12, 0 16px 30px #35103c22; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card { transition: none; }
+  .card:hover { transform: none; }
+}
+.card-body { display: flex; flex: 1; flex-direction: column; padding: clamp(1rem, 2vw, 1.3rem); }
 .card h3 a { color: var(--ink); text-decoration: none; }
 .card h3 a:hover { text-decoration: underline; }
-.card-bottom { flex-wrap: wrap; margin-top: auto; }
+.card-bottom { flex-wrap: wrap; margin-top: auto; padding-top: .8rem; border-top: 1px solid var(--line); }
+.card-bottom strong { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 .meta { color: var(--muted); font-size: .9rem; }
 .product-meta { display: flex; flex-wrap: wrap; gap: .35rem .65rem; align-items: center; margin-bottom: .65rem; overflow-wrap: anywhere; }
 .product-meta span, .sold-out { border-radius: 999px; padding: .15rem .55rem; background: #f4e9ff; color: #62298b; font-size: .875rem; }
@@ -129,7 +142,7 @@ details[open] summary { margin-bottom: 1rem; }
 .demo-art.textiles { background-position: 0 center; }
 .demo-art.home-life { background-position: 50% center; }
 .demo-art.jewelry { background-position: 100% center; }
-.filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); padding: 1rem; background: white; border: 1px solid var(--line); border-radius: 18px; }
+.filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); padding: 1rem; background: white; border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 4px 16px #35103c0a; }
 .filter-actions, .results { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
 .filter-actions { min-height: 42px; grid-column: 1 / -1; justify-content: space-between; }
 .check { display: inline-flex; align-items: center; gap: .4rem; }
