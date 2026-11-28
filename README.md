@@ -2,6 +2,8 @@
 
 A colorful marketplace for handmade products from Bangladesh. Buyers can find products, place cash-on-delivery orders and track delivery. Sellers manage listings, stock and fulfillment. An admin approves seller applications and publishes listings.
 
+Admins can remove an active seller from Moderation. Removal disables the seller account and takes all of its products off the storefront. Existing buyer order history remains available.
+
 ## Technology stack
 
 | Area | Implementation |

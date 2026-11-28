@@ -163,6 +163,21 @@ async function marketplaceFlow(t, useLibsql) {
   await form(seller, '/seller/order', {id:'1', status:'Delivered'}, 409);
   for (const status of ['Confirmed', 'Shipped', 'Delivered']) await form(seller, '/seller/order', {id:'1', status});
   assert.match((await winner('/orders')).html, /class="status">Delivered/);
+  await form(seller, '/seller/listing', withPhoto({...listing, name:'Handwoven Table Runner'}, png));
+  await form(admin, '/admin/listing', {id:'3'});
+  await form(winner, '/admin/seller/remove', {id:'2'}, 403);
+  await form(admin, '/admin/seller/remove', {id:'2'});
+  const remaining = (await buyer('/')).html;
+  assert.doesNotMatch(remaining, /Handwoven Jamdani Scarf|Handwoven Table Runner/);
+  assert.match(remaining, /Cotton Patchwork Quilt/);
+  assert.equal((await buyer('/product?id=1')).status, 404);
+  assert.equal((await buyer('/product-image?id=3')).status, 404);
+  await form(admin, '/admin/listing', {id:'3'}, 404);
+  await form(admin, '/admin/seller', {id:'2'}, 404);
+  assert.equal((await seller('/seller')).status, 401);
+  await seller('/login');
+  await form(seller, '/login', {email:'first@example.test', password:'sample-password'}, 403);
+  assert.match((await winner('/orders')).html, /Handwoven Jamdani Scarf/);
 }
 
 test('moderation, seller isolation and concurrent checkout (local SQLite)', (t) => marketplaceFlow(t, false));

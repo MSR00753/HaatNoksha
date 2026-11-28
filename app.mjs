@@ -182,9 +182,13 @@ async function sellerPage(user, session) {
 async function adminPage(user, session) {
   requireRole(user, 'admin');
   const sellers = await all("SELECT id,name,email FROM users WHERE role='seller' AND approved=0 ORDER BY id");
-  const products = await all(`SELECT p.*, ${hasUpload}, u.name AS maker FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=0 ORDER BY p.id`);
+  const activeSellers = await all(`SELECT u.id,u.name,u.email,COUNT(p.id) AS listings FROM users u
+    LEFT JOIN products p ON p.seller=u.id WHERE u.role='seller' AND u.approved=1
+    GROUP BY u.id ORDER BY u.name COLLATE NOCASE, u.id`);
+  const products = await all(`SELECT p.*, ${hasUpload}, u.name AS maker FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=0 AND u.approved=1 ORDER BY p.id`);
   return `<h1>Moderation</h1><div class="detail"><section class="panel"><h2>Seller applications</h2>${sellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)}</p></div>${post(session, '/admin/seller', hidden('id', seller.id) + button('Approve'))}</div>`).join('') || '<p>No pending applications.</p>'}</section>
-    <section class="panel"><h2>Listings in review</h2>${products.map((product) => `<div class="row"><div><strong>${escape(product.name)}</strong><p>${escape(product.maker)} · ${escape(product.category)} · ${money(product.price)}</p><p>${escape(product.description)}</p>${product.has_upload || product.photo ? `<div class="${productArtClasses(product)}">${productArt(product)}</div>` : ''}</div>${post(session, '/admin/listing', hidden('id', product.id) + button('Publish'))}</div>`).join('') || '<p>No pending listings.</p>'}</section></div>`;
+    <section class="panel"><h2>Listings in review</h2>${products.map((product) => `<div class="row"><div><strong>${escape(product.name)}</strong><p>${escape(product.maker)} · ${escape(product.category)} · ${money(product.price)}</p><p>${escape(product.description)}</p>${product.has_upload || product.photo ? `<div class="${productArtClasses(product)}">${productArt(product)}</div>` : ''}</div>${post(session, '/admin/listing', hidden('id', product.id) + button('Publish'))}</div>`).join('') || '<p>No pending listings.</p>'}</section></div>
+    <section class="panel"><h2>Active sellers</h2>${activeSellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)} · ${seller.listings} listings</p></div><details><summary>Remove seller</summary><p>This closes the seller account and removes all its listings from the shop. Existing orders stay in order history.</p>${post(session, '/admin/seller/remove', hidden('id', seller.id) + button('Confirm removal'))}</details></div>`).join('') || '<p>No active sellers.</p>'}</section>`;
 }
 
 async function issueSession(res, userId = null, cart = '{}') {
@@ -263,6 +267,7 @@ async function handlePost(path, form, user, session, res) {
         id = await createUser(value(form, 'name', 2, 100), email, password, form.get('role') === 'seller' ? 'seller' : 'buyer');
       } else {
         if (!existing || !matches(password, existing.password)) fail('Email or password is incorrect.', 401);
+        if (existing.role === 'seller' && existing.approved === -1) fail('This seller account has been removed.', 403);
         id = existing.id;
       }
       await issueSession(res, id, session.cart);
@@ -297,7 +302,7 @@ async function handlePost(path, form, user, session, res) {
       return '/orders';
     case '/seller/listing': {
       requireRole(user, 'seller');
-      if (!user.approved) fail('Your seller account is awaiting approval.', 403);
+      if (user.approved !== 1) fail('Your seller account is awaiting approval.', 403);
       const name = value(form, 'name', 2, 100);
       const category = value(form, 'category', 1, 30);
       if (!categories.includes(category)) fail('Choose a valid category.');
@@ -312,6 +317,8 @@ async function handlePost(path, form, user, session, res) {
       const image = await readListingImage(form);
       const remove = form.get('remove_photo') === '1';
       await transaction(async () => {
+        const active = await get("SELECT id FROM users WHERE id=? AND role='seller' AND approved=1", user.id);
+        if (!active) fail('This seller account cannot edit listings.', 403);
         let id;
         if (form.get('id')) {
           id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
@@ -336,7 +343,7 @@ async function handlePost(path, form, user, session, res) {
       if (!order) fail('Order not found.', 404);
       const next = stages[stages.indexOf(order.status) + 1];
       if (!next || form.get('status') !== next) fail('That order update is no longer available.', 409);
-      const result = await run('UPDATE orders SET status=? WHERE id=? AND seller=? AND status=?', next, id, user.id, order.status);
+      const result = await run('UPDATE orders SET status=? WHERE id=? AND seller=? AND status=? AND seller IN (SELECT id FROM users WHERE approved=1)', next, id, user.id, order.status);
       if (!result.changes) fail('The order changed. Try again.', 409);
       return '/seller';
     }
@@ -344,8 +351,18 @@ async function handlePost(path, form, user, session, res) {
     case '/admin/listing': {
       requireRole(user, 'admin');
       const id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
-      const result = path === '/admin/seller' ? await run("UPDATE users SET approved=1 WHERE id=? AND role='seller'", id) : await run('UPDATE products SET approved=1 WHERE id=? AND seller IN (SELECT id FROM users WHERE approved=1)', id);
+      const result = path === '/admin/seller' ? await run("UPDATE users SET approved=1 WHERE id=? AND role='seller' AND approved=0", id) : await run('UPDATE products SET approved=1 WHERE id=? AND seller IN (SELECT id FROM users WHERE approved=1)', id);
       if (!result.changes) fail('Record not found.', 404);
+      return '/admin';
+    }
+    case '/admin/seller/remove': {
+      requireRole(user, 'admin');
+      const id = number(form, 'id', 1, Number.MAX_SAFE_INTEGER);
+      await transaction(async () => {
+        const result = await run("UPDATE users SET approved=-1 WHERE id=? AND role='seller' AND approved=1", id);
+        if (!result.changes) fail('Active seller not found.', 404);
+        await run('DELETE FROM sessions WHERE user=?', id);
+      });
       return '/admin';
     }
     default: fail('Page not found.', 404);
@@ -405,7 +422,7 @@ export default async function handleRequest(req, res) {
     const token = req.headers.cookie?.match(/(?:^|; )hn=([a-f0-9]{64})(?:;|$)/)?.[1];
     session = token ? await get('SELECT * FROM sessions WHERE token=? AND expiry>?', digest(token), Date.now()) : null;
     if (req.method === 'GET' && path === '/product-image') {
-      user = session?.user ? await get('SELECT id,role FROM users WHERE id=?', session.user) : null;
+      user = session?.user ? await get('SELECT id,role FROM users WHERE id=? AND approved>=0', session.user) : null;
       const id = Number(url.searchParams.get('id'));
       if (!Number.isSafeInteger(id) || id < 1) fail('Photo not found.', 404);
       const image = await get(`SELECT i.media_type, i.content FROM product_images i
@@ -421,13 +438,13 @@ export default async function handleRequest(req, res) {
       const form = await readForm(req, path);
       session = await get('SELECT * FROM sessions WHERE token=? AND expiry>?', session.token, Date.now());
       if (!session) fail('Reload the page and try again.', 403);
-      user = session.user ? await get('SELECT * FROM users WHERE id=?', session.user) : null;
+      user = session.user ? await get('SELECT * FROM users WHERE id=? AND approved>=0', session.user) : null;
       redirect(res, await handlePost(path, form, user, session, res));
       return;
     }
     if (req.method !== 'GET') fail('Method not allowed.', 405);
     session ??= await issueSession(res);
-    user = session.user ? await get('SELECT * FROM users WHERE id=?', session.user) : null;
+    user = session.user ? await get('SELECT * FROM users WHERE id=? AND approved>=0', session.user) : null;
     const routes = {
       '/': ['Handmade from Bangladesh', () => storefront(url, session)],
       '/product': ['Product', () => productDetail(Number(url.searchParams.get('id')) || 0, session)],
