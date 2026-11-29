@@ -79,3 +79,16 @@ Sellers can paste a public HTTPS photo link or upload a JPG or PNG up to 1 MB. A
 4. Verify the storefront, sign-in, and a test order on the deployed URL. Keep the same production database configured across redeployments.
 
 Set `HOSTED_ADMIN_PASSWORD` as a Production secret in Vercel before deploying. Choose a unique password of 16 to 128 characters. On startup, the app updates the imported admin account's password and revokes its sessions if the password changed. The default account is `admin@haatnoksha.local`; set `HOSTED_ADMIN_EMAIL` if your imported admin uses a different email. Local demo reseeding and local admin bootstrap are skipped when using Turso. Product images continue to load from their existing URLs.
+
+## Repository structure
+
+| Path | Purpose |
+| --- | --- |
+| `server.mjs` | Local and Docker HTTP entry point |
+| `server.ts` | Vercel HTTP entry point |
+| `src/marketplace.mjs` | Marketplace routes, page rendering, catalog setup, and order workflows |
+| `src/database/client.mjs` | SQLite and Turso connections, queries, and transactions |
+| `public/` | Stylesheets and product, brand, and homepage images |
+| `test/` | Marketplace integration tests |
+
+Start at the server entry point, then follow the request handler into the marketplace module and database client.

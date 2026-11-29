@@ -77,7 +77,7 @@ async function marketplaceFlow(t, useLibsql) {
     await rmdir(directory);
   });
   if (useLibsql) {
-    const setup = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./app.mjs')"], {env, encoding:'utf8'});
+    const setup = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./src/marketplace.mjs')"], {env, encoding:'utf8'});
     assert.equal(setup.status, 0, setup.stderr);
     env.TURSO_DATABASE_URL = pathToFileURL(join(directory, 'market.sqlite')).href;
     env.TURSO_AUTH_TOKEN = 'unused-local-test-token';

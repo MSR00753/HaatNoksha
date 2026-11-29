@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { all, get, initializeLocal, isRemoteDatabase, run, transaction } from './database.mjs';
+import { all, get, initializeLocal, isRemoteDatabase, run, transaction } from './database/client.mjs';
 
 initializeLocal(`
   CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL, approved INTEGER NOT NULL);
@@ -419,7 +419,7 @@ export default async function handleRequest(req, res) {
     const path = url.pathname;
     if (path === '/health') { res.end('ok'); return; }
     if (req.method === 'GET' && assets.has(path)) {
-      const body = readFileSync(new URL('./public' + path, import.meta.url));
+      const body = readFileSync(new URL('../public' + path, import.meta.url));
       res.writeHead(200, {'Content-Type': assets.get(path), 'Cache-Control': 'public, max-age=3600'});
       res.end(body);
       return;
