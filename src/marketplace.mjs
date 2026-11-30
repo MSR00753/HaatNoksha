@@ -151,7 +151,7 @@ async function cartPage(user, session) {
   if (!items.length) return '<section class="panel"><h1>Your cart</h1><p>Your cart is empty.</p><a class="button" href="/#shop">Browse products</a></section>';
   const total = items.reduce((sum, {product, quantity}) => sum + (product?.price ?? 0) * quantity, 0);
   const ready = items.every(({product, quantity}) => product && product.stock >= quantity);
-  return `<script src="/cart.js" defer></script><div class="detail" data-cart><section class="panel"><h1>Your cart</h1>${items.map(({id, product, quantity}) => {
+  return `<script src="/cart.js?v=2" defer></script><div class="detail" data-cart><section class="panel"><h1>Your cart</h1>${items.map(({id, product, quantity}) => {
     const max = Math.min(product?.stock ?? 0, 99);
     const editor = max ? post(session, '/cart/update', hidden('id', id) + field('Quantity', 'quantity', `type="number" min="1" max="${max}" required`, quantity) + '<noscript><button>Save quantity</button></noscript>') : '';
     return `<div class="row" data-cart-row data-price="${product?.price ?? 0}" data-quantity="${quantity}"><div><strong>${escape(product?.name ?? 'Unavailable product')}</strong><p><span data-cart-quantity>${quantity}</span> × ${product ? money(product.price) : 'Unavailable'}${product && product.stock < quantity ? ' · Only ' + product.stock + ' available' : ''}</p></div>

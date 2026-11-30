@@ -158,7 +158,7 @@ async function marketplaceFlow(t, useLibsql) {
   const guest = browser(base);
   await guest('/');
   await form(guest, '/cart/add', {id:'2'});
-  assert.match((await guest('/cart')).html, /<script src="\/cart\.js" defer>/);
+  assert.match((await guest('/cart')).html, /<script src="\/cart\.js\?v=2" defer>/);
   assert.equal((await guest('/cart.js')).status, 200);
   assert.equal((await guest('/cart/update', {id:'2', quantity:'3'}, 'application/json')).status, 204);
   assert.match((await guest('/cart')).html, /data-cart-total>BDT 6,000</);

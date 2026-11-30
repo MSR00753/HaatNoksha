@@ -7,9 +7,10 @@ const rows = [...cart.querySelectorAll('[data-cart-row]')].map(row => ({
   quantity: Number(row.dataset.quantity),
 }));
 const status = cart.querySelector('[data-cart-status]');
-const buttons = cart.querySelectorAll('button');
+const checkoutButton = cart.querySelector('form[action="/checkout"] button');
 let pending = 0;
 let refreshCheckout = false;
+let removing = false;
 let queue = Promise.resolve();
 
 function renderTotals() {
@@ -25,17 +26,29 @@ function renderTotals() {
 }
 
 for (const item of rows) {
+  const removeForm = item.row.querySelector('input[name=quantity][type=hidden]').form;
+  const removeButton = removeForm.querySelector('button');
+  removeForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (removing) return;
+    removing = true;
+    removeButton.disabled = true;
+    removeButton.textContent = 'Removing…';
+    if (checkoutButton) checkoutButton.disabled = true;
+    queue.then(() => removeForm.submit());
+  });
+
   if (!item.input) continue;
   const form = item.input.form;
   const schedule = () => {
     const quantity = item.input.valueAsNumber;
-    if (!item.input.validity.valid || quantity === item.quantity) return;
+    if (removing || !item.input.validity.valid || quantity === item.quantity) return;
     item.quantity = quantity;
     renderTotals();
 
     const body = new URLSearchParams(new FormData(form));
     pending++;
-    for (const button of buttons) button.disabled = true;
+    if (checkoutButton) checkoutButton.disabled = true;
     status.textContent = 'Saving quantity…';
     queue = queue.then(async () => {
       try {
@@ -56,9 +69,9 @@ for (const item of rows) {
         }
         status.textContent = 'Could not save that quantity. Check availability and try again.';
       } finally {
-        if (--pending === 0) {
+        if (--pending === 0 && !removing) {
           if (refreshCheckout) location.reload();
-          else for (const button of buttons) button.disabled = false;
+          else if (checkoutButton) checkoutButton.disabled = false;
         }
       }
     });
