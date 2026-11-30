@@ -178,7 +178,10 @@ async function marketplaceFlow(t, useLibsql) {
   await form(otherSeller, '/seller/order', {id:'1', status:'Confirmed'}, 404);
   await form(seller, '/seller/order', {id:'1', status:'Delivered'}, 409);
   assert.equal((await winner('/admin/sales')).status, 403);
-  assert.match((await admin('/admin/sales')).html, /No delivered sales/);
+  const pendingSales = (await admin('/admin/sales')).html;
+  assert.match(pendingSales, /Handwoven Jamdani Scarf/);
+  assert.match(pendingSales, /<td>Placed<\/td>/);
+  assert.match(pendingSales, /Units ordered: 1 · Delivered units: 0/);
   for (const status of ['Confirmed', 'Shipped', 'Delivered']) await form(seller, '/seller/order', {id:'1', status});
   assert.match((await winner('/orders')).html, /class="status">Delivered/);
   await form(seller, '/seller/listing', withPhoto({...listing, name:'Handwoven Table Runner'}, png));
@@ -208,10 +211,13 @@ async function marketplaceFlow(t, useLibsql) {
   const sales = await admin('/admin/sales?from=' + day + '&to=' + day + '&seller=2');
   assert.equal(sales.status, 200);
   assert.match(sales.html, /Handwoven Jamdani Scarf<\/td><td>1<\/td>/);
-  assert.match(sales.html, /1 units sold/);
+  assert.match(sales.html, /Delivered units: 1/);
   assert.match(sales.html, /Removed/);
-  assert.match((await admin('/admin/sales?seller=3')).html, /No delivered sales/);
-  assert.match((await admin('/admin/sales?to=2000-01-01&from=')).html, /No delivered sales/);
+  const confirmedSales = (await admin('/admin/sales?seller=3')).html;
+  assert.match(confirmedSales, /Cotton Patchwork Quilt/);
+  assert.match(confirmedSales, /<td>Confirmed<\/td>/);
+  assert.doesNotMatch(confirmedSales, /Handwoven Jamdani Scarf/);
+  assert.match((await admin('/admin/sales?to=2000-01-01&from=')).html, /No orders match/);
   assert.equal((await admin('/admin/sales?from=2026-02-30')).status, 400);
   const remaining = (await buyer('/')).html;
   assert.doesNotMatch(remaining, /Handwoven Jamdani Scarf|Handwoven Table Runner/);

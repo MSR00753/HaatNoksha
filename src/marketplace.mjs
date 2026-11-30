@@ -205,10 +205,8 @@ async function adminPage(user, session, url) {
 
 async function adminSalesPage(user, url) {
   requireRole(user, 'admin');
-  const today = new Date(Date.now() + 6 * 3600000).toISOString().slice(0, 10);
-  const monthStart = today.slice(0, 8) + '01';
-  const from = url.searchParams.get('from') ?? monthStart;
-  const to = url.searchParams.get('to') ?? today;
+  const from = url.searchParams.get('from') ?? '';
+  const to = url.searchParams.get('to') ?? '';
   const sellerId = url.searchParams.get('seller') ?? '';
   const validDate = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && new Date(date).toJSON()?.slice(0, 10) === date;
   if ((from && !validDate(from)) || (to && !validDate(to)) || (from && to && from > to)) {
@@ -220,33 +218,33 @@ async function adminSalesPage(user, url) {
 
   const sellers = await all("SELECT id,name,approved FROM users WHERE role='seller' AND (approved=1 OR EXISTS (SELECT 1 FROM orders WHERE seller=users.id)) ORDER BY name COLLATE NOCASE,id");
   const saleDate = "date(o.created, '+6 hours')";
-  const conditions = ["o.status='Delivered'"];
+  const conditions = [];
   const values = [];
   if (from) { conditions.push(saleDate + '>=?'); values.push(from); }
   if (to) { conditions.push(saleDate + '<=?'); values.push(to); }
   if (sellerId) { conditions.push('o.seller=?'); values.push(Number(sellerId)); }
   const rows = await all(`SELECT ${saleDate} AS day, u.name AS seller, u.id AS seller_id,
-    i.name AS product, SUM(i.quantity) AS units, SUM(i.quantity*i.price) AS revenue
+    i.name AS product, o.status, SUM(i.quantity) AS units, SUM(i.quantity*i.price) AS revenue
     FROM orders o JOIN items i ON i.order_id=o.id JOIN users u ON u.id=o.seller
-    WHERE ${conditions.join(' AND ')}
-    GROUP BY day,u.id,i.product,i.name
-    ORDER BY day DESC,u.name COLLATE NOCASE,i.name COLLATE NOCASE`, ...values);
-  const totals = rows.reduce((total, row) => ({
+    ${conditions.length ? 'WHERE ' + conditions.join(' AND ') : ''}
+    GROUP BY day,u.id,i.product,i.name,o.status
+    ORDER BY day DESC,u.name COLLATE NOCASE,i.name COLLATE NOCASE,o.status`, ...values);
+  const delivered = rows.filter(row => row.status === 'Delivered').reduce((total, row) => ({
     units: total.units + Number(row.units), revenue: total.revenue + Number(row.revenue),
   }), {units:0, revenue:0});
 
   return `<div class="section-head"><h1>Sales report</h1><a href="/admin">Back to moderation</a></div>
-    <section class="panel"><p>Delivered orders grouped by the date they were placed, using Bangladesh time.</p>
+    <section class="panel"><p>Orders grouped by placement date in Bangladesh time. Delivered sales totals appear separately.</p>
       <form action="/admin/sales" method="get" aria-label="Filter sales">
         ${field('From', 'from', 'type="date"', from)}
         ${field('To', 'to', 'type="date"', to)}
         <label>Seller<select name="seller"><option value="">All sellers</option>${sellers.map(seller => `<option value="${seller.id}"${Number(sellerId) === seller.id ? ' selected' : ''}>${escape(seller.name)} (#${seller.id})${seller.approved < 0 ? ' · Removed' : ''}</option>`).join('')}</select></label>
-        <div class="filter-actions">${button('Filter sales')}<a href="/admin/sales?from=&amp;to=">All dates</a></div>
+        <div class="filter-actions">${button('Filter sales')}<a href="/admin/sales">Clear filters</a></div>
       </form>
-      <p><strong>${totals.units} units sold · ${money(totals.revenue)} sales value</strong></p>
-      ${rows.length ? `<div class="sales-table" tabindex="0" role="region" aria-label="Sales results"><table><thead><tr><th scope="col">Order date</th><th scope="col">Seller</th><th scope="col">Product</th><th scope="col">Units sold</th><th scope="col">Sales value</th></tr></thead><tbody>
-        ${rows.map(row => `<tr><td>${escape(row.day ?? 'Unknown')}</td><td>${escape(row.seller)} (#${row.seller_id})</td><td>${escape(row.product)}</td><td>${row.units}</td><td>${money(row.revenue)}</td></tr>`).join('')}
-      </tbody></table></div>` : '<p>No delivered sales match these filters.</p>'}
+      <p><strong>Units ordered: ${rows.reduce((sum, row) => sum + Number(row.units), 0)} · Delivered units: ${delivered.units} · Delivered sales value: ${money(delivered.revenue)}</strong></p>
+      ${rows.length ? `<div class="sales-table" tabindex="0" role="region" aria-label="Sales results"><table><thead><tr><th scope="col">Order date</th><th scope="col">Seller</th><th scope="col">Product</th><th scope="col">Units</th><th scope="col">Order value</th><th scope="col">Status</th></tr></thead><tbody>
+        ${rows.map(row => `<tr><td>${escape(row.day ?? 'Unknown')}</td><td>${escape(row.seller)} (#${row.seller_id})</td><td>${escape(row.product)}</td><td>${row.units}</td><td>${money(row.revenue)}</td><td>${escape(row.status)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p>No orders match these filters.</p>'}
     </section>`;
 }
 
