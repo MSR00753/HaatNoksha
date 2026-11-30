@@ -21,8 +21,9 @@ async function freePort() {
 function browser(base) {
   let cookie = '';
   let csrf = '';
-  async function request(path, values) {
+  async function request(path, values, accept) {
     const headers = {cookie};
+    if (accept) headers.accept = accept;
     const options = {headers, redirect:'manual'};
     if (values) {
       options.method = 'POST';
@@ -139,7 +140,7 @@ async function marketplaceFlow(t, useLibsql) {
   const results = await buyer('/?q=jamdani&category=Textiles');
   assert.match(results.html, /Handwoven Jamdani Scarf/);
   assert.doesNotMatch((await buyer('/?category=Jewelry')).html, /Handwoven Jamdani Scarf/);
-  const secondListing = {...listing, name:'Cotton Patchwork Quilt', price:'2000'};
+  const secondListing = {...listing, name:'Cotton Patchwork Quilt', price:'2000', stock:'3'};
   await form(otherSeller, '/seller/listing', secondListing);
   await form(admin, '/admin/listing', {id:'2'});
   const shopResults = await buyer('/?seller=2&category=Textiles');
@@ -154,6 +155,17 @@ async function marketplaceFlow(t, useLibsql) {
     await form(client, '/cart/add', {id:'1'});
     await form(client, '/admin/listing', {id:'1'}, 403);
   }
+  const guest = browser(base);
+  await guest('/');
+  await form(guest, '/cart/add', {id:'2'});
+  assert.match((await guest('/cart')).html, /<script src="\/cart\.js" defer>/);
+  assert.equal((await guest('/cart.js')).status, 200);
+  assert.equal((await guest('/cart/update', {id:'2', quantity:'3'}, 'application/json')).status, 204);
+  assert.match((await guest('/cart')).html, /data-cart-total>BDT 6,000</);
+  assert.equal((await guest('/cart/update', {id:'2', quantity:'4'}, 'application/json')).status, 409);
+  assert.match((await guest('/cart')).html, /data-cart-total>BDT 6,000</);
+  await form(guest, '/cart/update', {id:'2', quantity:'0'});
+  assert.match((await guest('/cart')).html, /Your cart is empty/);
   const address = {address:'Dhanmondi, Dhaka', phone:'01700000000'};
   const attempts = await Promise.all([buyer('/checkout', address), otherBuyer('/checkout', address)]);
   assert.deepEqual(attempts.map((result) => result.status).sort(), [303,409]);

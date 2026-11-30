@@ -75,7 +75,7 @@ const button = (label) => `<button>${label}</button>`;
 const post = (session, action, contents, multipart = false) => `<form method="post" action="${action}"${multipart ? ' enctype="multipart/form-data"' : ''}>${csrf(session)}${contents}</form>`;
 const field = (label, name, options = '', value = '') => `<label>${label}<input name="${name}" value="${escape(value)}" ${options}></label>`;
 const assets = new Map([
-  ['/logo.png', 'image/png'], ['/hero.png', 'image/png'], ['/products.png', 'image/png'], ['/style.css', 'text/css; charset=utf-8'],
+  ['/cart.js', 'text/javascript; charset=utf-8'], ['/logo.png', 'image/png'], ['/hero.png', 'image/png'], ['/products.png', 'image/png'], ['/style.css', 'text/css; charset=utf-8'],
 ]);
 class UserError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -151,10 +151,15 @@ async function cartPage(user, session) {
   if (!items.length) return '<section class="panel"><h1>Your cart</h1><p>Your cart is empty.</p><a class="button" href="/#shop">Browse products</a></section>';
   const total = items.reduce((sum, {product, quantity}) => sum + (product?.price ?? 0) * quantity, 0);
   const ready = items.every(({product, quantity}) => product && product.stock >= quantity);
-  return `<div class="detail"><section class="panel"><h1>Your cart</h1>${items.map(({id, product, quantity}) => `<div class="row"><div><strong>${escape(product?.name ?? 'Unavailable product')}</strong><p>${quantity} × ${product ? money(product.price) : 'Unavailable'}${product && product.stock < quantity ? ' · Only ' + product.stock + ' available' : ''}</p></div>
-    ${post(session, '/cart/update', hidden('id', id) + field('Quantity', 'quantity', 'type="number" min="0" max="99" required', quantity) + button('Update'))}${post(session, '/cart/update', hidden('id', id) + hidden('quantity', 0) + button('Remove'))}</div>`).join('')}<p><strong>Total ${money(total)}</strong></p></section>
-    <section class="panel"><h2>Checkout</h2><p>Pay cash on delivery.</p>${!ready ? '<p>Update unavailable items before checking out.</p>' : user?.role === 'buyer' ? post(session, '/checkout', field('Delivery address', 'address', 'required maxlength="300" autocomplete="street-address"') + field('Phone number', 'phone', 'required type="tel" maxlength="24" autocomplete="tel"') + button('Place order')) : user ? '<p>Checkout requires a buyer account.</p>' : '<a class="button" href="/login?next=cart">Sign in to check out</a>'}</section></div>`;
+  return `<script src="/cart.js" defer></script><div class="detail" data-cart><section class="panel"><h1>Your cart</h1>${items.map(({id, product, quantity}) => {
+    const max = Math.min(product?.stock ?? 0, 99);
+    const editor = max ? post(session, '/cart/update', hidden('id', id) + field('Quantity', 'quantity', `type="number" min="1" max="${max}" required`, quantity) + '<noscript><button>Save quantity</button></noscript>') : '';
+    return `<div class="row" data-cart-row data-price="${product?.price ?? 0}" data-quantity="${quantity}"><div><strong>${escape(product?.name ?? 'Unavailable product')}</strong><p><span data-cart-quantity>${quantity}</span> × ${product ? money(product.price) : 'Unavailable'}${product && product.stock < quantity ? ' · Only ' + product.stock + ' available' : ''}</p></div>
+    ${editor}${post(session, '/cart/update', hidden('id', id) + hidden('quantity', 0) + button('Remove'))}</div>`;
+  }).join('')}<p aria-live="polite"><strong>Total <span data-cart-total>${money(total)}</span></strong></p><p role="status" data-cart-status></p></section>
+    <section class="panel"><h2>Checkout</h2><p>Pay cash on delivery.</p>${!ready ? '<p>Adjust or remove unavailable items before checking out.</p>' : user?.role === 'buyer' ? post(session, '/checkout', field('Delivery address', 'address', 'required maxlength="300" autocomplete="street-address"') + field('Phone number', 'phone', 'required type="tel" maxlength="24" autocomplete="tel"') + button('Place order')) : user ? '<p>Checkout requires a buyer account.</p>' : '<a class="button" href="/login?next=cart">Sign in to check out</a>'}</section></div>`;
 }
+
 async function ordersPage(user, session, seller = false) {
   const orders = await all('SELECT * FROM orders WHERE ' + (seller ? 'seller' : 'buyer') + '=? ORDER BY id DESC', user.id);
   return (await Promise.all(orders.map(async (order) => {
@@ -446,7 +451,13 @@ export default async function handleRequest(req, res) {
       session = await get('SELECT * FROM sessions WHERE token=? AND expiry>?', session.token, Date.now());
       if (!session) fail('Reload the page and try again.', 403);
       user = session.user ? await get('SELECT * FROM users WHERE id=? AND approved>=0', session.user) : null;
-      redirect(res, await handlePost(path, form, user, session, res));
+      const destination = await handlePost(path, form, user, session, res);
+      if (path === '/cart/update' && req.headers.accept === 'application/json') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      redirect(res, destination);
       return;
     }
     if (req.method !== 'GET') fail('Method not allowed.', 405);
