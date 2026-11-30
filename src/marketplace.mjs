@@ -154,18 +154,18 @@ async function cartPage(user, session) {
   return `<script src="/cart.js?v=2" defer></script><div class="detail" data-cart><section class="panel"><h1>Your cart</h1>${items.map(({id, product, quantity}) => {
     const max = Math.min(product?.stock ?? 0, 99);
     const editor = max ? post(session, '/cart/update', hidden('id', id) + field('Quantity', 'quantity', `type="number" min="1" max="${max}" required`, quantity) + '<noscript><button>Save quantity</button></noscript>') : '';
-    return `<div class="row" data-cart-row data-price="${product?.price ?? 0}" data-quantity="${quantity}"><div><strong>${escape(product?.name ?? 'Unavailable product')}</strong><p><span data-cart-quantity>${quantity}</span> × ${product ? money(product.price) : 'Unavailable'}${product && product.stock < quantity ? ' · Only ' + product.stock + ' available' : ''}</p></div>
+    return `<div class="row" data-cart-row data-price="${product?.price ?? 0}" data-quantity="${quantity}"><div><strong>${escape(product?.name ?? 'Unavailable product')}</strong><p>${product ? escape(product.maker) + ' · ' : ''}<span data-cart-quantity>${quantity}</span> × ${product ? money(product.price) : 'Unavailable'}${product && product.stock < quantity ? ' · Only ' + product.stock + ' available' : ''}</p></div>
     ${editor}${post(session, '/cart/update', hidden('id', id) + hidden('quantity', 0) + button('Remove'))}</div>`;
   }).join('')}<p aria-live="polite"><strong>Total <span data-cart-total>${money(total)}</span></strong></p><p role="status" data-cart-status></p></section>
-    <section class="panel"><h2>Checkout</h2><p>Pay cash on delivery.</p>${!ready ? '<p>Adjust or remove unavailable items before checking out.</p>' : user?.role === 'buyer' ? post(session, '/checkout', field('Delivery address', 'address', 'required maxlength="300" autocomplete="street-address"') + field('Phone number', 'phone', 'required type="tel" maxlength="24" autocomplete="tel"') + button('Place order')) : user ? '<p>Checkout requires a buyer account.</p>' : '<a class="button" href="/login?next=cart">Sign in to check out</a>'}</section></div>`;
+    <section class="panel"><h2>Checkout</h2><p>Pay cash on delivery.</p>${new Set(items.flatMap(({product}) => product ? [product.seller] : [])).size > 1 ? '<p>Each seller will fulfill their part of your order separately.</p>' : ''}${!ready ? '<p>Adjust or remove unavailable items before checking out.</p>' : user?.role === 'buyer' ? post(session, '/checkout', field('Delivery address', 'address', 'required maxlength="300" autocomplete="street-address"') + field('Phone number', 'phone', 'required type="tel" maxlength="24" autocomplete="tel"') + button('Place order')) : user ? '<p>Checkout requires a buyer account.</p>' : '<a class="button" href="/login?next=cart">Sign in to check out</a>'}</section></div>`;
 }
 
 async function ordersPage(user, session, seller = false) {
-  const orders = await all('SELECT * FROM orders WHERE ' + (seller ? 'seller' : 'buyer') + '=? ORDER BY id DESC', user.id);
+  const orders = await all('SELECT o.*, u.name AS shop FROM orders o JOIN users u ON u.id=o.seller WHERE o.' + (seller ? 'seller' : 'buyer') + '=? ORDER BY o.id DESC', user.id);
   return (await Promise.all(orders.map(async (order) => {
     const items = await all('SELECT * FROM items WHERE order_id=?', order.id);
     const next = stages[stages.indexOf(order.status) + 1];
-    return `<article class="panel order"><div class="section-head"><h3>Order #${order.id}</h3><span class="status">${escape(order.status)}</span></div><ul>${items.map((item) => `<li>${escape(item.name)} × ${item.quantity} · ${money(item.price * item.quantity)}</li>`).join('')}</ul><p>${money(order.total)} · Cash on delivery</p><p>${escape(order.address)} · ${escape(order.phone)}</p>${seller && next ? post(session, '/seller/order', hidden('id', order.id) + hidden('status', next) + button('Mark ' + next.toLowerCase())) : ''}</article>`;
+    return `<article class="panel order"><div class="section-head"><h3>Order #${order.id}</h3><span class="status">${escape(order.status)}</span></div>${seller ? '' : `<p>Seller: ${escape(order.shop)}</p>`}<ul>${items.map((item) => `<li>${escape(item.name)} × ${item.quantity} · ${money(item.price * item.quantity)}</li>`).join('')}</ul><p>${money(order.total)} · Cash on delivery</p><p>${escape(order.address)} · ${escape(order.phone)}</p>${seller && next ? post(session, '/seller/order', hidden('id', order.id) + hidden('status', next) + button('Mark ' + next.toLowerCase())) : ''}</article>`;
   }))).join('') || '<p>No orders yet.</p>';
 }
 function listingForm(session, product = {}) {
@@ -298,13 +298,14 @@ async function checkout(form, user, session) {
     const items = await cartItems(JSON.parse(current.cart));
     if (!items.length) fail('Your cart is empty.');
     if (items.some(({product, quantity}) => !product || product.stock < quantity)) fail('An item is out of stock. Review your cart.', 409);
-    const seller = items[0].product.seller;
-    if (items.some(({product}) => product.seller !== seller)) fail('Each order can contain products from one seller.');
-    const total = items.reduce((sum, {product, quantity}) => sum + product.price * quantity, 0);
-    const order = (await run('INSERT INTO orders(buyer,seller,address,phone,total) VALUES(?,?,?,?,?)', user.id, seller, address, phone, total)).lastInsertRowid;
-    for (const {product, quantity} of items) {
-      await run('UPDATE products SET stock=stock-? WHERE id=?', quantity, product.id);
-      await run('INSERT INTO items VALUES(?,?,?,?,?)', order, product.id, product.name, quantity, product.price);
+    const sellerItems = Map.groupBy(items, ({product}) => product.seller);
+    for (const [seller, listings] of sellerItems) {
+      const total = listings.reduce((sum, {product, quantity}) => sum + product.price * quantity, 0);
+      const order = (await run('INSERT INTO orders(buyer,seller,address,phone,total) VALUES(?,?,?,?,?)', user.id, seller, address, phone, total)).lastInsertRowid;
+      for (const {product, quantity} of listings) {
+        await run('UPDATE products SET stock=stock-? WHERE id=?', quantity, product.id);
+        await run('INSERT INTO items VALUES(?,?,?,?,?)', order, product.id, product.name, quantity, product.price);
+      }
     }
     await run("UPDATE sessions SET cart='{}' WHERE token=?", session.token);
   });
@@ -348,8 +349,6 @@ async function handlePost(path, form, user, session, res) {
         if (quantity) {
           const product = await get(publicProduct + ' AND p.id=?', id);
           if (!product || quantity > product.stock || quantity > 99) fail('That quantity is unavailable.', 409);
-          const incompatible = (await cartItems(cart)).some((item) => item.product && item.product.seller !== product.seller);
-          if (incompatible) fail('Check out or clear your cart before adding products from another seller.', 409);
           cart[id] = quantity;
         } else delete cart[id];
         await run('UPDATE sessions SET cart=? WHERE token=?', JSON.stringify(cart), session.token);

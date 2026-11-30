@@ -12,7 +12,7 @@ Admins can remove an active seller from Moderation. Removal disables the seller 
 | Backend | JavaScript ES modules on Node.js 24 or later. The built-in `node:http` module handles routes, form submissions, and static assets. |
 | Database | SQLite via the built-in `node:sqlite` module. The database stores users, sessions, carts, products, orders, and order items. |
 | Authentication | Passwords hashed with `scrypt`, cookie-based sessions, CSRF tokens on forms, and server-side access checks for buyers, sellers, and admins. |
-| Checkout | Cash on delivery. A SQLite transaction creates the order, decrements stock, and clears the cart together. |
+| Checkout | Cash on delivery. One checkout creates an order for each seller and updates stock in a single transaction. |
 | Images | The logo, hero image, and bundled demo artwork were generated with ImageGen. Sellers can provide a public HTTPS URL for a product photo. |
 | Testing | The built-in `node:test` runner exercises the marketplace through HTTP using an isolated SQLite database. |
 | Deployment | GitHub hosts the source code. The included Dockerfile runs the app on Node.js with a writable volume for SQLite. |
@@ -46,7 +46,7 @@ Run `npm test` (or `npm.cmd test` in PowerShell). The integration tests exercise
 
 ### Checkout behavior
 
-A cart accepts products from one seller. Checkout reads the current cart and stock inside a SQLite write transaction, then records the order, decrements inventory and clears the cart together. When two buyers attempt to buy the last unit, the second attempt receives an out-of-stock response. Completed orders retain snapshots of the item names and prices at checkout.
+A cart can contain products from multiple sellers. Checkout reads the current cart and stock inside one write transaction, creates a separate order for each seller, decrements inventory, and clears the cart together. When two buyers attempt to buy the last unit, the second attempt receives an out-of-stock response. Completed orders retain snapshots of the item names and prices at checkout.
 
 ## Deploy
 
