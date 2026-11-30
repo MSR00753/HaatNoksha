@@ -170,3 +170,9 @@ details[open] summary { margin-bottom: 1rem; }
 .check { display: inline-flex; align-items: center; gap: .4rem; }
 .check input { width: 1rem; min-height: 1rem; accent-color: var(--accent); }
 .results { justify-content: space-between; color: var(--muted); margin-bottom: 1rem; }
+
+.sales-table { overflow-x: auto; }
+.sales-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.sales-table th, .sales-table td { padding: .65rem .75rem; border-bottom: 1px solid var(--line); }
+.sales-table th { background: #f5ecfb; }
+.sales-table td:first-child, .sales-table td:nth-last-child(-n+2) { white-space: nowrap; }

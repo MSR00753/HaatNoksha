@@ -87,7 +87,7 @@ function requireRole(user, ...roles) {
 }
 function page(title, body, user, session) {
   const count = Object.values(JSON.parse(session.cart)).reduce((sum, quantity) => sum + quantity, 0);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=5"></head><body>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=6"></head><body>
     <a class="skip-link" href="#main">Skip to content</a><header class="topbar"><div class="wrap nav"><a href="/" aria-label="HaatNoksha home"><img class="logo" src="/logo.png" alt="HaatNoksha" width="184" height="60"></a><nav aria-label="Main navigation"><a class="shop-link" href="/#shop">Shop</a>
     ${user?.role === 'buyer' ? '<a href="/orders">My orders</a>' : ''}
     ${user?.role === 'seller' ? '<a href="/seller">Seller studio</a>' : ''}
@@ -193,7 +193,7 @@ async function adminPage(user, session, url) {
       AND (instr(lower(u.name),lower(?))>0 OR instr(lower(u.email),lower(?))>0)
     GROUP BY u.id ORDER BY u.name COLLATE NOCASE, u.id`, sellerQuery, sellerQuery);
   const products = await all(`SELECT p.*, ${hasUpload}, u.name AS maker FROM products p JOIN users u ON u.id=p.seller WHERE p.approved=0 AND u.approved=1 ORDER BY p.id`);
-  return `<h1>Moderation</h1><div class="detail"><section class="panel"><h2>Seller applications</h2>${sellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)}</p></div>${post(session, '/admin/seller', hidden('id', seller.id) + button('Approve'))}</div>`).join('') || '<p>No pending applications.</p>'}</section>
+  return `<div class="section-head"><h1>Moderation</h1><a class="button" href="/admin/sales">Sales report</a></div><div class="detail"><section class="panel"><h2>Seller applications</h2>${sellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)}</p></div>${post(session, '/admin/seller', hidden('id', seller.id) + button('Approve'))}</div>`).join('') || '<p>No pending applications.</p>'}</section>
     <section class="panel"><h2>Listings in review</h2>${products.map((product) => `<div class="row"><div><strong>${escape(product.name)}</strong><p>${escape(product.maker)} · ${escape(product.category)} · ${money(product.price)}</p><p>${escape(product.description)}</p>${product.has_upload || product.photo ? `<div class="${productArtClasses(product)}">${productArt(product)}</div>` : ''}</div>${post(session, '/admin/listing', hidden('id', product.id) + button('Publish'))}</div>`).join('') || '<p>No pending listings.</p>'}</section></div>
     <section class="panel" id="active-sellers"><h2>Active sellers</h2>
       <form action="/admin#active-sellers" role="search" aria-label="Active sellers">
@@ -201,6 +201,53 @@ async function adminPage(user, session, url) {
         <div class="filter-actions">${button('Search')}${sellerQuery ? '<a href="/admin#active-sellers">Clear search</a>' : ''}</div>
       </form>
       ${activeSellers.map((seller) => `<div class="row"><div><strong>${escape(seller.name)}</strong><p>${escape(seller.email)} · ${seller.listings} listings</p></div><details><summary>Remove seller</summary><p>This closes the seller account and removes all its listings from the shop. Existing orders stay in order history.</p>${post(session, '/admin/seller/remove', hidden('id', seller.id) + button('Confirm removal'))}</details></div>`).join('') || `<p>${sellerQuery ? 'No active sellers match your search.' : 'No active sellers.'}</p>`}</section>`;
+}
+
+async function adminSalesPage(user, url) {
+  requireRole(user, 'admin');
+  const today = new Date(Date.now() + 6 * 3600000).toISOString().slice(0, 10);
+  const monthStart = today.slice(0, 8) + '01';
+  const from = url.searchParams.get('from') ?? monthStart;
+  const to = url.searchParams.get('to') ?? today;
+  const sellerId = url.searchParams.get('seller') ?? '';
+  const validDate = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && new Date(date).toJSON()?.slice(0, 10) === date;
+  if ((from && !validDate(from)) || (to && !validDate(to)) || (from && to && from > to)) {
+    fail('Choose a valid sales date range.');
+  }
+  if (sellerId && (!/^\d+$/.test(sellerId) || !Number.isSafeInteger(Number(sellerId)) || Number(sellerId) < 1)) {
+    fail('Choose a valid seller.');
+  }
+
+  const sellers = await all("SELECT id,name,approved FROM users WHERE role='seller' AND (approved=1 OR EXISTS (SELECT 1 FROM orders WHERE seller=users.id)) ORDER BY name COLLATE NOCASE,id");
+  const saleDate = "date(o.created, '+6 hours')";
+  const conditions = ["o.status='Delivered'"];
+  const values = [];
+  if (from) { conditions.push(saleDate + '>=?'); values.push(from); }
+  if (to) { conditions.push(saleDate + '<=?'); values.push(to); }
+  if (sellerId) { conditions.push('o.seller=?'); values.push(Number(sellerId)); }
+  const rows = await all(`SELECT ${saleDate} AS day, u.name AS seller, u.id AS seller_id,
+    i.name AS product, SUM(i.quantity) AS units, SUM(i.quantity*i.price) AS revenue
+    FROM orders o JOIN items i ON i.order_id=o.id JOIN users u ON u.id=o.seller
+    WHERE ${conditions.join(' AND ')}
+    GROUP BY day,u.id,i.product,i.name
+    ORDER BY day DESC,u.name COLLATE NOCASE,i.name COLLATE NOCASE`, ...values);
+  const totals = rows.reduce((total, row) => ({
+    units: total.units + Number(row.units), revenue: total.revenue + Number(row.revenue),
+  }), {units:0, revenue:0});
+
+  return `<div class="section-head"><h1>Sales report</h1><a href="/admin">Back to moderation</a></div>
+    <section class="panel"><p>Delivered orders grouped by the date they were placed, using Bangladesh time.</p>
+      <form action="/admin/sales" method="get" aria-label="Filter sales">
+        ${field('From', 'from', 'type="date"', from)}
+        ${field('To', 'to', 'type="date"', to)}
+        <label>Seller<select name="seller"><option value="">All sellers</option>${sellers.map(seller => `<option value="${seller.id}"${Number(sellerId) === seller.id ? ' selected' : ''}>${escape(seller.name)} (#${seller.id})${seller.approved < 0 ? ' · Removed' : ''}</option>`).join('')}</select></label>
+        <div class="filter-actions">${button('Filter sales')}<a href="/admin/sales?from=&amp;to=">All dates</a></div>
+      </form>
+      <p><strong>${totals.units} units sold · ${money(totals.revenue)} sales value</strong></p>
+      ${rows.length ? `<div class="sales-table" tabindex="0" role="region" aria-label="Sales results"><table><thead><tr><th scope="col">Order date</th><th scope="col">Seller</th><th scope="col">Product</th><th scope="col">Units sold</th><th scope="col">Sales value</th></tr></thead><tbody>
+        ${rows.map(row => `<tr><td>${escape(row.day ?? 'Unknown')}</td><td>${escape(row.seller)} (#${row.seller_id})</td><td>${escape(row.product)}</td><td>${row.units}</td><td>${money(row.revenue)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p>No delivered sales match these filters.</p>'}
+    </section>`;
 }
 
 async function issueSession(res, userId = null, cart = '{}') {
@@ -472,6 +519,7 @@ export default async function handleRequest(req, res) {
       '/orders': ['My orders', async () => { requireRole(user, 'buyer'); return '<h1>My orders</h1>' + await ordersPage(user, session); }],
       '/seller': ['Seller studio', () => sellerPage(user, session)],
       '/admin': ['Moderation', () => adminPage(user, session, url)],
+      '/admin/sales': ['Sales report', () => adminSalesPage(user, url)],
     };
     if (!Object.hasOwn(routes, path)) fail('Page not found.', 404);
     const [title, render] = routes[path];
