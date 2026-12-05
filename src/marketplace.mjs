@@ -322,7 +322,7 @@ async function handlePost(path, form, user, session, res) {
       if (path === '/register') {
         if (existing) fail('An account already uses that email.', 409);
         await createUser(value(form, 'name', 2, 100), email, password, form.get('role') === 'seller' ? 'seller' : 'buyer');
-        return form.get('next') === 'cart' ? '/login?next=cart' : '/login';
+        return form.get('next') === 'cart' ? '/login?registered=1&next=cart' : '/login?registered=1';
       }
       if (!existing || !matches(password, existing.password)) fail('Email or password is incorrect.', 401);
       if (existing.role === 'seller' && existing.approved === -1) fail('This seller account has been removed.', 403);
@@ -427,7 +427,8 @@ function authPage(path, url, session) {
   const title = register ? 'Create account' : 'Sign in';
   const fromCart = url.searchParams.get('next') === 'cart';
   const nextQuery = fromCart ? '?next=cart' : '';
-  return `<section class="panel auth"><h1>${title}</h1>${post(session, path, hidden('next', fromCart ? 'cart' : '') +
+  const registered = !register && url.searchParams.get('registered') === '1';
+  return `<section class="panel auth"><h1>${title}</h1>${registered ? '<p class="auth-notice" role="status">Account created. Sign in with your email and password.</p>' : ''}${post(session, path, hidden('next', fromCart ? 'cart' : '') +
     (register ? field('Name', 'name', 'required maxlength="100" autocomplete="name"') : '') +
     field('Email', 'email', 'type="email" required maxlength="254" autocomplete="email"') +
     field('Password', 'password', `type="password" required minlength="8" maxlength="128" autocomplete="${register ? 'new-password' : 'current-password'}"`) +
