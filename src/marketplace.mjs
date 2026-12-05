@@ -319,18 +319,16 @@ async function handlePost(path, form, user, session, res) {
       const password = form.get('password') ?? '';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8 || password.length > 128) fail('Enter a valid email and a password between 8 and 128 characters.');
       const existing = await get('SELECT * FROM users WHERE email=?', email);
-      let id;
       if (path === '/register') {
         if (existing) fail('An account already uses that email.', 409);
-        id = await createUser(value(form, 'name', 2, 100), email, password, form.get('role') === 'seller' ? 'seller' : 'buyer');
-      } else {
-        if (!existing || !matches(password, existing.password)) fail('Email or password is incorrect.', 401);
-        if (existing.role === 'seller' && existing.approved === -1) fail('This seller account has been removed.', 403);
-        id = existing.id;
+        await createUser(value(form, 'name', 2, 100), email, password, form.get('role') === 'seller' ? 'seller' : 'buyer');
+        return form.get('next') === 'cart' ? '/login?next=cart' : '/login';
       }
-      await issueSession(res, id, session.cart);
+      if (!existing || !matches(password, existing.password)) fail('Email or password is incorrect.', 401);
+      if (existing.role === 'seller' && existing.approved === -1) fail('This seller account has been removed.', 403);
+      await issueSession(res, existing.id, session.cart);
       await run('DELETE FROM sessions WHERE token=?', session.token);
-      return form.get('next') === 'cart' ? '/cart' : (await get('SELECT role FROM users WHERE id=?', id)).role === 'seller' ? '/seller' : '/';
+      return form.get('next') === 'cart' ? '/cart' : existing.role === 'seller' ? '/seller' : '/';
     }
     case '/logout':
       await issueSession(res);

@@ -50,8 +50,13 @@ async function form(client, path, fields, expected = 303) {
   return response;
 }
 async function register(client, role, name) {
+  const credentials = {email:name + '@example.test', password:'sample-password'};
   await client('/register');
-  await form(client, '/register', {role, name, email:name + '@example.test', password:'sample-password'});
+  const registration = await form(client, '/register', {role, name, ...credentials});
+  assert.equal(registration.location, '/login');
+  assert.equal((await client(role === 'seller' ? '/seller' : '/orders')).status, 401);
+  await client('/login');
+  await form(client, '/login', credentials);
   await client(role === 'seller' ? '/seller' : '/');
 }
 
