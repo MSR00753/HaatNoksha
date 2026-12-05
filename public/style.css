@@ -121,6 +121,7 @@ main > h1, main > .panel, main > .detail { margin-top: 2rem; }
 .panel > form { display: grid; gap: .8rem; }
 .panel > form > button { justify-self: start; }
 .panel form + p { margin-top: 1rem; margin-bottom: 0; }
+.sign-in { max-width: 440px; margin: 2rem auto; }
 .auth-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

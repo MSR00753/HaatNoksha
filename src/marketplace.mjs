@@ -87,7 +87,7 @@ function requireRole(user, ...roles) {
 }
 function page(title, body, user, session) {
   const count = Object.values(JSON.parse(session.cart)).reduce((sum, quantity) => sum + quantity, 0);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=7"></head><body>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | HaatNoksha</title><link rel="stylesheet" href="/style.css?v=8"></head><body>
     <a class="skip-link" href="#main">Skip to content</a><header class="topbar"><div class="wrap nav"><a href="/" aria-label="HaatNoksha home"><img class="logo" src="/logo.png" alt="HaatNoksha" width="184" height="60"></a><nav aria-label="Main navigation"><a class="shop-link" href="/#shop">Shop</a>
     ${user?.role === 'buyer' ? '<a href="/orders">My orders</a>' : ''}
     ${user?.role === 'seller' ? '<a href="/seller">Seller studio</a>' : ''}
@@ -428,12 +428,15 @@ function authPage(path, url, session) {
   const fromCart = url.searchParams.get('next') === 'cart';
   const nextQuery = fromCart ? '?next=cart' : '';
   const registered = !register && url.searchParams.get('registered') === '1';
-  return `<div class="auth-layout"><div class="auth-art" aria-hidden="true"></div><section class="auth"><h1>${title}</h1>${registered ? '<p class="auth-notice" role="status">Account created. Sign in with your email and password.</p>' : ''}${post(session, path, hidden('next', fromCart ? 'cart' : '') +
+  const form = `<h1>${title}</h1>${registered ? '<p class="auth-notice" role="status">Account created. Sign in with your email and password.</p>' : ''}${post(session, path, hidden('next', fromCart ? 'cart' : '') +
     (register ? field('Name', 'name', 'required maxlength="100" autocomplete="name"') : '') +
     field('Email', 'email', 'type="email" required maxlength="254" autocomplete="email"') +
     field('Password', 'password', `type="password" required minlength="8" maxlength="128" autocomplete="${register ? 'new-password' : 'current-password'}"`) +
     (register ? `<label>Account type<select name="role"><option value="buyer">Buyer</option><option value="seller" ${url.searchParams.get('role') === 'seller' ? 'selected' : ''}>Seller</option></select></label>` : '') + button(title))}
-    <p>${register ? `<a href="/login${nextQuery}">Already have an account? Sign in</a>` : `<a href="/register${nextQuery}">Create an account</a>`}</p></section></div>`;
+    <p>${register ? `<a href="/login${nextQuery}">Already have an account? Sign in</a>` : `<a href="/register${nextQuery}">Create an account</a>`}</p>`;
+  return register
+    ? `<div class="auth-layout"><div class="auth-art" aria-hidden="true"></div><section class="auth">${form}</section></div>`
+    : `<section class="panel sign-in">${form}</section>`;
 }
 async function readForm(req, path) {
   const type = req.headers['content-type'] ?? '';
