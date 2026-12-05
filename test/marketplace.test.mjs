@@ -171,6 +171,14 @@ async function marketplaceFlow(t, useLibsql) {
   assert.match((await guest('/cart')).html, /data-cart-total>BDT 6,000</);
   await form(guest, '/cart/update', {id:'2', quantity:'0'});
   assert.match((await guest('/cart')).html, /Your cart is empty/);
+  await form(guest, '/cart/add', {id:'2'});
+  const guestCredentials = {email:'guest-buyer@example.test', password:'sample-password'};
+  const guestRegistration = await form(guest, '/register', {role:'buyer', name:'Guest Buyer', next:'cart', ...guestCredentials});
+  assert.equal(guestRegistration.location, '/login?registered=1&next=cart');
+  assert.equal((await guest('/orders')).status, 401);
+  await form(guest, '/login', {...guestCredentials, password:'wrong-password', next:'cart'}, 401);
+  assert.equal((await form(guest, '/login', {...guestCredentials, next:'cart'})).location, '/cart');
+  assert.match((await guest('/cart')).html, /Cotton Patchwork Quilt/);
   const address = {address:'Dhanmondi, Dhaka', phone:'01700000000'};
   const attempts = await Promise.all([buyer('/checkout', address), otherBuyer('/checkout', address)]);
   assert.deepEqual(attempts.map((result) => result.status).sort(), [303,409]);
